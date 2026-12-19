@@ -2,7 +2,8 @@
 # Install / run / remove / purge the .deb in a clean ubuntu:24.04 container.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-DEB=$(ls "$ROOT"/dist/spacelens_*_amd64.deb | head -1)
+VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' "$ROOT/Cargo.toml" | head -1)"
+DEB="$ROOT/dist/spacelens_${VERSION}_amd64.deb"
 docker run --rm -i -v "$DEB:/tmp/spacelens.deb:ro" ubuntu:24.04 bash -s <<'EOS'
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive

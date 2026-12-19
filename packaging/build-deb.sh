@@ -56,9 +56,18 @@ install -m644 docs/themes/example.json "$DOC/themes/example.json"
 cat > "$ROOT/target/deb/changelog" <<EOF
 $PKG ($VERSION) noble; urgency=medium
 
-  * Initial release: CLI, daemon, REST/OpenAPI, MCP server, root helper, GUI.
+  * Dev tab: dependency and build folders of dev projects, removed via plans.
+  * RAM tab: live memory view, stop plans for apps, processes and services.
+  * Open folder runs in the caller's session and walks the XDG handlers.
+  * Apps table: click headers to sort, stacked in click order.
 
  -- SpaceLens contributors <spacelens@example.invalid>  $(date -R -d @"${SOURCE_DATE_EPOCH:-$(date +%s)}")
+
+$PKG (0.1.0) noble; urgency=medium
+
+  * Initial release: CLI, daemon, REST/OpenAPI, MCP server, root helper, GUI.
+
+ -- SpaceLens contributors <spacelens@example.invalid>  Sat, 19 Dec 2026 15:44:00 +0700
 EOF
 gzip -9nc "$ROOT/target/deb/changelog" > "$DOC/changelog.gz"
 chmod 644 "$DOC/changelog.gz"

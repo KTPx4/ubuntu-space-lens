@@ -66,11 +66,11 @@ tables and method in [docs/BENCHMARKS.md](docs/BENCHMARKS.md)):
 
 SpaceLens ships as one Debian package for amd64. Build it with `make deb`
 (see [Build from source](#build-from-source)); it is written to
-`dist/spacelens_0.1.0_amd64.deb`.
+`dist/spacelens_0.2.0_amd64.deb`.
 
 ```sh
 cd dist
-sudo apt install ./spacelens_0.1.0_amd64.deb
+sudo apt install ./spacelens_0.2.0_amd64.deb
 ```
 
 The package installs `slens` (CLI, daemon, MCP server) and `spacelens-gui` in
@@ -415,7 +415,7 @@ git clone https://github.com/KTPx4/ubuntu-space-lens.git
 cd ubuntu-space-lens
 make release      # slens + slens-helper (lto=fat, panic=abort, strip)
 make gui          # target/release/spacelens-gui (Tauri 2 + Svelte 5)
-make deb          # dist/spacelens_0.1.0_amd64.deb (+ lintian report)
+make deb          # dist/spacelens_0.2.0_amd64.deb (+ lintian report)
 make test         # fmt + clippy -D warnings + Rust tests + GUI tests and type check
 ```
 
