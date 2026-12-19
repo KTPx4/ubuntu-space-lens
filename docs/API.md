@@ -72,7 +72,7 @@ Request fields (all optional except `app_ids`):
 | Field | Meaning |
 |---|---|
 | `full` | `true` = also list and include related items |
-| `select` | Exact list of item ids that are ON. Omit = the defaults below. Only `selectable` items can be ON; unknown ids give HTTP 400 |
+| `select` | Exact list of item ids that are ON. Omit = the defaults below. Unknown ids give HTTP 400. Ids of items with `selectable: false` are accepted and ignored (their state is fixed) |
 | `purge_data` | In full mode: `backup` moves selected data to the SpaceLens backup; anything else deletes it |
 
 To toggle a checkbox, send the same request again with the new `select` list;
