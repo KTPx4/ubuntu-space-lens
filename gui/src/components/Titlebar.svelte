@@ -34,17 +34,17 @@
 
 <!-- Double-click on the drag region toggles maximize (Tauri's built-in drag.js). -->
 <div class="titlebar" data-tauri-drag-region>
-  <span class="ttl" data-tauri-drag-region>SpaceLens</span>
+  <span class="ttl" data-tauri-drag-region data-testid="tb-drag">SpaceLens</span>
   <div class="ctl">
-    <button onclick={() => win?.minimize()} aria-label={t('win.minimize')} title={t('win.minimize')}><Icon name="minimize" size={14} /></button>
-    <button onclick={() => win?.toggleMaximize()} aria-label={maximized ? t('win.restore') : t('win.maximize')} title={maximized ? t('win.restore') : t('win.maximize')}>
+    <button data-testid="tb-min" onclick={() => win?.minimize()} aria-label={t('win.minimize')} title={t('win.minimize')}><Icon name="minimize" size={14} /></button>
+    <button data-testid="tb-max" onclick={() => win?.toggleMaximize()} aria-label={maximized ? t('win.restore') : t('win.maximize')} title={maximized ? t('win.restore') : t('win.maximize')}>
       <Icon name={maximized ? 'restore' : 'maximize'} size={14} />
     </button>
-    <button class="close" onclick={() => win?.close()} aria-label={t('win.close')} title={t('win.close')}><Icon name="x" size={14} /></button>
+    <button class="close" data-testid="tb-close" onclick={() => win?.close()} aria-label={t('win.close')} title={t('win.close')}><Icon name="x" size={14} /></button>
   </div>
 </div>
 {#if !maximized}
-  {#each edges as d}<div class="edge {d}" role="presentation" onmousedown={resize(d)}></div>{/each}
+  {#each edges as d}<div class="edge {d}" data-testid="edge-{d}" role="presentation" onmousedown={resize(d)}></div>{/each}
 {/if}
 
 <style>
