@@ -11,6 +11,8 @@
   let err = $state<string | null>(null);
   let newTag = $state('');
   let modal = $state<'uninstall' | 'plan' | null>(null);
+  let plan = $state<any>(null);
+  let busy = $state(false);
   let backup = $state(false);
   const items = $derived<any[]>(plan?.kind === 'uninstall' ? (plan.related_items ?? []) : []);
   const editable = $derived(plan?.status === 'pending' && !busy);
@@ -18,8 +20,6 @@
   const wanted = (flip?: string) => items.filter((i) => (i.id === flip ? !i.selected : i.selected)).map((i) => i.id);
   const toggle = (it: any) => makePlan('uninstall', wanted(it.id));
   const rebuild = () => makePlan('uninstall', wanted());
-  let plan = $state<any>(null);
-  let busy = $state(false);
 
   async function load(id: string) {
     app = null;
@@ -333,19 +333,6 @@
     max-height: 86vh;
     overflow-y: auto;
     padding: 24px;
-  }
-  fieldset {
-    border: 1px solid var(--glass-border);
-    border-radius: var(--radius-small);
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 14px;
-  }
-  fieldset label {
-    display: flex;
-    gap: 8px;
-    align-items: center;
   }
   .mfoot {
     display: flex;
