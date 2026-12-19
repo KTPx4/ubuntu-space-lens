@@ -40,6 +40,9 @@ pub mod store;
 #[cfg(feature = "full")]
 pub mod tagger;
 #[cfg(feature = "full")]
+#[doc(hidden)]
+pub mod testkit;
+#[cfg(feature = "full")]
 pub mod theme;
 #[cfg(feature = "full")]
 pub mod tokens;

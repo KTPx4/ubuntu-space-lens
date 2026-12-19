@@ -467,6 +467,19 @@ pub fn execute(env: &Env, cfg: &Config, mut plan: Plan, dry_run: bool, runner: &
             if ops.is_empty() {
                 continue;
             }
+            if dry_run {
+                // No password prompt for a dry run: the planner already simulated apt.
+                for (k, op) in ops.iter().enumerate() {
+                    let id = map[k];
+                    let e = results.entry(id).or_insert(StepResult { id, ok: true, message: String::new(), freed_bytes: 0 });
+                    if !e.message.is_empty() {
+                        e.message.push_str("; ");
+                    }
+                    e.message
+                        .push_str(&format!("dry-run: would ask the root helper to run {}", serde_json::to_string(op).unwrap_or_default()));
+                }
+                continue;
+            }
             match runner.run(&HelperRequest { version: HELPER_PROTOCOL, dry_run, ops }) {
                 Ok(resp) => {
                     for (k, r) in resp.results.iter().enumerate() {

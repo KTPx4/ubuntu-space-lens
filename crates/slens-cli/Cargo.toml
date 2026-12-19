@@ -1,0 +1,27 @@
+[package]
+name = "slens-cli"
+description = "SpaceLens CLI, daemon, REST and MCP server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "slens"
+path = "src/main.rs"
+
+[dependencies]
+slens-core = { workspace = true, features = ["full"] }
+anyhow.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+clap.workspace = true
+clap_complete.workspace = true
+clap_mangen.workspace = true
+tokio.workspace = true
+axum.workspace = true
+inotify.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true

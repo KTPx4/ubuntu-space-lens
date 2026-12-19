@@ -89,16 +89,6 @@ fn policy(p: &Option<String>) -> ApiResult<RefreshPolicy> {
 
 #[derive(Deserialize, IntoParams)]
 #[into_params(parameter_in = Query)]
-pub struct AppsParams {
-    #[serde(flatten)]
-    #[param(inline)]
-    pub q: ListQuery,
-    /// `never` (default) | `if_stale` | `always`
-    pub refresh: Option<String>,
-}
-
-#[derive(Deserialize, IntoParams)]
-#[into_params(parameter_in = Query)]
 pub struct FormatParam {
     /// `md` (default) or `json`
     pub format: Option<String>,
@@ -178,14 +168,15 @@ async fn summary(
     blocking(move || st.svc.summary(pol, &c)).await.map(Json)
 }
 
-#[utoipa::path(get, path = "/v1/apps", params(AppsParams), responses((status = 200, description = "Paged app list (compact fields by default)")))]
+#[utoipa::path(get, path = "/v1/apps", params(ListQuery, RefreshParam), responses((status = 200, description = "Paged app list (compact fields by default)")))]
 async fn apps(
     State(st): State<AppState>,
     Extension(c): Extension<Caller>,
-    Query(p): Query<AppsParams>,
+    Query(q): Query<ListQuery>,
+    Query(p): Query<RefreshParam>,
 ) -> ApiResult<Json<Envelope<Vec<Value>>>> {
     let pol = policy(&p.refresh)?;
-    blocking(move || st.svc.list(&p.q, pol, &c)).await.map(Json)
+    blocking(move || st.svc.list(&q, pol, &c)).await.map(Json)
 }
 
 #[utoipa::path(get, path = "/v1/apps/{id}", params(("id" = String, Path, description = "App id, URL-encoded (e.g. apt%3Afirefox)"), FieldsParam), responses((status = 200, body = App), (status = 404, body = ApiError)))]
