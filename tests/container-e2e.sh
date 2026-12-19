@@ -74,7 +74,13 @@ echo "== full uninstall: related items, selection, execute"
 apt-get install -y -qq cowsay >/dev/null 2>&1
 mkdir -p /root/.config/cowsay /root/.cache/cowsay /root/.local/share/cowsay
 echo cfg > /root/.config/cowsay/c; head -c 100000 /dev/zero > /root/.cache/cowsay/blob; echo d > /root/.local/share/cowsay/d
-$S refresh --scope all --wait -q
+# the daemon (running since M4) learns about the new package through inotify; wait for it
+for i in $(seq 1 100); do $S get apt:cowsay --json >/dev/null 2>&1 && break; sleep 0.2; done
+# A CLI refresh forwarded to the daemon socket counts as an AI refresh (60 s rate limit),
+# and M7 already used it; lift the limit so this rescan of the new data dirs really runs.
+mkdir -p /tmp/slens/config; echo 'refresh_min_interval_secs = 0' > /tmp/slens/config/config.toml
+r=$($S refresh --scope all --wait --json)
+echo "$r" | jq -e '.finished == true' >/dev/null && pass "data rescan finished" || fail "rescan: $r"
 fj=$($S plan create uninstall apt:cowsay --full --json)
 echo "$fj" | jq -c '[.related_items[] | {kind, label, bytes, selectable, selected}]'
 echo "$fj" | jq -e '[.related_items[] | select(.kind=="cache")][0].selected == true' >/dev/null && pass "cache on by default" || fail "cache default"
