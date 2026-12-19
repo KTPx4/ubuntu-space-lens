@@ -122,7 +122,32 @@ it. Each was the simplest safe option that met the requirement.
   known file manager is tried (`nautilus`, `nemo`, `dolphin`, `thunar`, `pcmanfm`,
   `caja`). `xdg-open` is no longer used. The D-Bus session address is taken from
   `DBUS_SESSION_BUS_ADDRESS` or derived as `unix:path=$XDG_RUNTIME_DIR/bus`, so it
-  works from the systemd user daemon.
+  works from the systemd user daemon. *Superseded by D-40.*
+- **D-40 Open folder runs in the caller's session and walks the XDG handlers itself**
+  (supersedes D-33). The GUI dispatches `POST /v1/apps/{id}/open` to its in-process
+  router, never the daemon socket: the daemon has the systemd user environment, which
+  can be stale or another session's (here it said `ubuntu:GNOME` on a COSMIC host, and
+  GIO's GNOME list chose Baobab). CLI and MCP already run it in-process. Order:
+  1. `org.freedesktop.FileManager1` `ShowItems`/`ShowFolders`, only when the name has an
+     owner or is activatable (`NameHasOwner`, `ListActivatableNames`), so desktops
+     without one skip the call timeout.
+  2. Every `inode/directory` handler in XDG MIME Applications order:
+     `$XDG_CURRENT_DESKTOP-mimeapps.list` then `mimeapps.list` in config home, config
+     dirs, data home and data dirs (`[Default Applications]` first, then `[Added
+     Associations]`), then `mimeinfo.cache` of each `applications` dir (or the entries'
+     own `MimeType=` when a dir has no cache), minus `[Removed Associations]`. Skipped:
+     disk analysers (by id or `Exec`), `Hidden=true`, `Terminal=true`, non-`Application`
+     entries, a missing `TryExec` or program.
+  3. Known binaries: `cosmic-files`, `nautilus`, `nemo`, `caja`, `thunar`, `dolphin`,
+     `pcmanfm`, `pcmanfm-qt`, `io.elementary.files`, `peony`, `dde-file-manager`,
+     `spacefm`, `konqueror`.
+  `xdg-open`, `gio open` and `xdg-mime` are never called: they cannot skip analysers and
+  `xdg-utils` is only a Recommends. The child gets its own process group and is reaped by
+  a thread. When `/proc/self/cgroup` ends in a `.service` (the daemon), it starts through
+  `systemd-run --user --scope --collect`, so the unit's `MemoryMax` does not count it and
+  a daemon restart does not kill it; a direct spawn is the fallback if `systemd-run`
+  fails within 300 ms. Tests: unit fixture with a fake `XDG_DATA_DIRS` (analyser first,
+  CosmicFiles second, no `xdg-mime`) and `tests/open-folder-e2e.sh` case 1b.
 
 ## Packaging
 
@@ -166,6 +191,24 @@ it. Each was the simplest safe option that met the requirement.
   one primary and one optional secondary key, each asc/desc. Unknown dates sort
   last in both directions; the final tiebreak is the name. Done in the GUI
   (`src/lib/appsort.ts`) because all apps are already loaded for filtering.
+  *The two-dropdown sort UI is superseded by D-41.*
+- **D-41 Apps sort = clickable headers that stack** (supersedes the sort UI of D-35;
+  keys, unknown-date order and the name tiebreak stay). Clicking a header that is
+  not sorted on appends it as the next level with its default direction (sizes and
+  dates descending, name and source ascending); clicking a sorted header flips its
+  direction in place. With no levels chosen the order is Total ↓ (shown as a chip
+  marked "default"), and the first click replaces that default, so the first column
+  clicked is the primary key; clicking Total first flips it. A chip row
+  ("1 Name ↑ · 2 Files ↓ ×") removes one level, "Clear sort" removes all. A new
+  Total column makes `total` a header; `source` has no column and is offered with
+  the other unsorted keys in an "Add sort level" menu. Only the primary header has
+  `aria-sort` ascending/descending, the others `none` (ARIA allows one sorted
+  header); rows stay a virtual list, so only the header row has table roles. The
+  levels are saved in the settings as `apps_sort = ["name:asc", "size:desc"]`
+  (at most 8, each `key:asc|desc`, validated in `Config::validate`; empty =
+  default) via `PUT /v1/settings`, 600 ms after the last click, so each saved
+  change is one `settings` audit entry. Unknown keys in the file are dropped by the
+  GUI.
 - **D-36 API prompt is generated, not written.** `src/lib/aiprompt.ts` cuts the
   connect table, rules, workflow block, tool table and error table out of
   `docs/AI_GUIDE.md` (imported with `?raw` at build time) and adds the REST URL and

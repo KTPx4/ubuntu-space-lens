@@ -3,14 +3,14 @@
 # a disk analyser (baobab) even when it is the inode/directory default.
 # Runs in the build container on a fixture root with a private session bus (dbus-run-session);
 # the fake file manager is a python3-gi service that logs every call.
-# Needs target/release/slens. Usage: tests/open-folder-e2e.sh
+# Needs target/release/slens (or SLENS_BIN=target/debug/slens). Usage: tests/open-folder-e2e.sh
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-[ -x "$ROOT/target/release/slens" ] || { echo "build release binaries first"; exit 1; }
-docker run --rm -i --user "$(id -u):$(id -g)" -e HOME=/tmp/home -v "$ROOT:/work:ro" -w /tmp spacelens-build:2 \
+BIN="${SLENS_BIN:-target/release/slens}"
+[ -x "$ROOT/$BIN" ] || { echo "build $BIN first"; exit 1; }
+docker run --rm -i --user "$(id -u):$(id -g)" -e HOME=/tmp/home -e S="/work/$BIN" -v "$ROOT:/work:ro" -w /tmp spacelens-build:2 \
   dbus-run-session -- bash -s <<'EOS' 2>&1 | tee "${LOG:-/tmp/open-folder-e2e.log}"
 set -euo pipefail
-S=/work/target/release/slens
 pass() { echo "PASS: $*"; }
 fail() { echo "FAIL: $*"; exit 1; }
 mkdir -p /tmp/home/.config /tmp/bin /tmp/xdg
@@ -42,6 +42,22 @@ $S open "$APP" >/dev/null 2>&1 || true
 sleep 1
 grep -q '^nautilus' /tmp/launched && pass "fallback started nautilus" || fail "nautilus not started: $(cat /tmp/launched)"
 grep -q baobab /tmp/launched && fail "baobab was started" || pass "baobab not started"
+
+echo "== 1b. analyser first in mimeinfo.cache, CosmicFiles second: CosmicFiles, and xdg-mime is never asked"
+# A fake xdg-mime that would answer baobab; it must not be called.
+printf '#!/bin/sh\necho "xdg-mime $*" >> /tmp/launched\necho org.gnome.baobab.desktop\n' > /tmp/bin/xdg-mime
+printf '#!/bin/sh\necho "cosmic-files $*" >> /tmp/launched\n' > /tmp/bin/cosmic-files
+chmod +x /tmp/bin/xdg-mime /tmp/bin/cosmic-files
+mkdir -p /tmp/share/applications
+printf '[MIME Cache]\ninode/directory=org.gnome.baobab.desktop;com.system76.CosmicFiles.desktop;\n' > /tmp/share/applications/mimeinfo.cache
+printf '[Desktop Entry]\nType=Application\nName=Files\nTryExec=cosmic-files\nExec=cosmic-files %%U\nMimeType=inode/directory;\n' \
+  > /tmp/share/applications/com.system76.CosmicFiles.desktop
+: > /tmp/launched
+XDG_DATA_DIRS=/tmp/share:/usr/share XDG_CURRENT_DESKTOP=COSMIC $S open "$APP" >/dev/null 2>&1 || fail "slens open failed"
+sleep 1
+grep -q '^cosmic-files /' /tmp/launched && pass "CosmicFiles started" || fail "CosmicFiles not started: $(cat /tmp/launched)"
+grep -Eq '^(baobab|nautilus|xdg-mime)' /tmp/launched && fail "wrong program: $(cat /tmp/launched)" || pass "no baobab, no xdg-mime"
+rm -f /tmp/bin/cosmic-files /tmp/bin/xdg-mime
 
 echo "== 2. fake FileManager1 on the bus: the call goes over D-Bus, nothing is launched"
 : > /tmp/launched; : > /tmp/fm1.log

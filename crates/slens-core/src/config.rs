@@ -43,6 +43,9 @@ pub struct Config {
     pub appearance: String,
     /// Optional accent color override (`#rrggbb`), empty = theme default.
     pub accent: String,
+    /// GUI Apps table sort levels, primary first, each `key:asc` or `key:desc` (keys are the GUI's);
+    /// empty = total size, largest first.
+    pub apps_sort: Vec<String>,
     /// Use a pre-blurred copy of the wallpaper as the GUI background.
     pub wallpaper_background: bool,
 }
@@ -68,6 +71,7 @@ impl Default for Config {
             theme: "aurora".into(),
             appearance: "auto".into(),
             accent: String::new(),
+            apps_sort: Vec::new(),
             wallpaper_background: true,
         }
     }
@@ -101,6 +105,14 @@ impl Config {
         if !self.accent.is_empty() && !crate::theme::is_hex_color(&self.accent) {
             return Err("accent must be #rrggbb".into());
         }
+        let sort_ok = |s: &String| {
+            s.split_once(':').is_some_and(|(k, d)| {
+                (1..=24).contains(&k.len()) && k.bytes().all(|b| b.is_ascii_lowercase() || b == b'_') && ["asc", "desc"].contains(&d)
+            })
+        };
+        if self.apps_sort.len() > 8 || !self.apps_sort.iter().all(sort_ok) {
+            return Err("apps_sort: at most 8 entries, each key:asc or key:desc".into());
+        }
         if self.theme.len() > 64 || !self.theme.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
             return Err("theme id must be [A-Za-z0-9_-]{1,64}".into());
         }
@@ -108,5 +120,23 @@ impl Config {
             return Err("protected patterns: at most 500, each 1..128 chars".into());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn apps_sort_is_validated_and_round_trips() {
+        let ok = Config { apps_sort: vec!["name:asc".into(), "last_used:desc".into()], ..Default::default() };
+        assert_eq!(ok.validate(), Ok(()));
+        let back: Config = toml::from_str(&toml::to_string_pretty(&ok).unwrap()).unwrap();
+        assert_eq!(back.apps_sort, ok.apps_sort);
+        for bad in [vec!["Name:asc"], vec!["total:up"], vec!["total"], vec![":asc"], vec!["total:desc"; 9]] {
+            let c = Config { apps_sort: bad.iter().map(|s| s.to_string()).collect(), ..Default::default() };
+            assert!(c.validate().is_err(), "{bad:?}");
+        }
+        assert!(toml::from_str::<Config>("theme = \"x\"\n").unwrap().apps_sort.is_empty());
     }
 }

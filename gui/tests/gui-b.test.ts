@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { appType, sortApps } from '../src/lib/appsort';
+import { DEFAULT_SORT, appType, clickSort, effectiveSort, formatSorts, parseSorts, removeSort, sortApps } from '../src/lib/appsort';
 import { buildApiPrompt, firstTable, section } from '../src/lib/aiprompt';
 
 const guide = readFileSync(new URL('../../docs/AI_GUIDE.md', import.meta.url), 'utf8');
@@ -29,6 +29,31 @@ describe('apps type + multi-key sort', () => {
   it('puts unknown dates last in both directions', () => {
     expect(names(sortApps(apps, [{ key: 'last_used', dir: 'asc' }]))).toBe('acb');
     expect(names(sortApps(apps, [{ key: 'last_used', dir: 'desc' }]))).toBe('cab');
+  });
+
+  it('stacks header clicks in click order (D-41)', () => {
+    // First click replaces the implicit default: that column is the primary key.
+    let s = clickSort([], 'name');
+    expect(s).toEqual([{ key: 'name', dir: 'asc' }]);
+    // A new header appends a level with its default direction.
+    s = clickSort(s, 'size');
+    expect(s).toEqual([{ key: 'name', dir: 'asc' }, { key: 'size', dir: 'desc' }]);
+    // The same header flips its direction in place.
+    s = clickSort(s, 'name');
+    expect(s).toEqual([{ key: 'name', dir: 'desc' }, { key: 'size', dir: 'desc' }]);
+    expect(removeSort(s, 0)).toEqual([{ key: 'size', dir: 'desc' }]);
+    // Clicking the default key on an empty stack flips it instead of doing nothing.
+    expect(clickSort([], 'total')).toEqual([{ key: 'total', dir: 'asc' }]);
+    expect(effectiveSort([])).toEqual(DEFAULT_SORT);
+  });
+
+  it('reads and writes the saved apps_sort setting', () => {
+    expect(parseSorts(['name:asc', 'bogus:desc', 'name:desc', 'size:sideways', 'total:desc'])).toEqual([
+      { key: 'name', dir: 'asc' },
+      { key: 'total', dir: 'desc' },
+    ]);
+    expect(parseSorts(undefined)).toEqual([]);
+    expect(formatSorts([{ key: 'last_used', dir: 'desc' }])).toEqual(['last_used:desc']);
   });
 });
 

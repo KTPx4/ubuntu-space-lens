@@ -23,6 +23,37 @@ export function appType(a: { kind?: string; tags?: string[] }): AppType {
 /** Default direction when the user picks a key: big/new first, names A-Z. */
 export const defaultDir = (k: SortKey): Dir => (k === 'name' || k === 'source' ? 'asc' : 'desc');
 
+/** Order used while the user has chosen none (an empty stack). */
+export const DEFAULT_SORT: SortSpec[] = [{ key: 'total', dir: 'desc' }];
+
+export const effectiveSort = (stack: SortSpec[]): SortSpec[] => (stack.length ? stack : DEFAULT_SORT);
+
+/**
+ * Header click (D-41): a key already sorted on flips its direction in place; a new key is
+ * appended as the next level. The first click on an empty stack replaces the implicit default,
+ * so the first column clicked is the primary key.
+ */
+export function clickSort(stack: SortSpec[], key: SortKey): SortSpec[] {
+  const eff = effectiveSort(stack);
+  if (eff.some((s) => s.key === key)) return eff.map((s) => (s.key === key ? { key, dir: s.dir === 'asc' ? 'desc' : 'asc' } : s));
+  return [...stack, { key, dir: defaultDir(key) }];
+}
+
+export const removeSort = (stack: SortSpec[], i: number): SortSpec[] => stack.filter((_, j) => j !== i);
+
+/** Read the saved `apps_sort` setting (`["name:asc", …]`); unknown keys and repeats are dropped. */
+export function parseSorts(v: unknown): SortSpec[] {
+  const out: SortSpec[] = [];
+  for (const s of Array.isArray(v) ? v : []) {
+    const [key, dir] = String(s).split(':');
+    if ((SORT_KEYS as readonly string[]).includes(key) && (dir === 'asc' || dir === 'desc') && !out.some((o) => o.key === key))
+      out.push({ key: key as SortKey, dir });
+  }
+  return out;
+}
+
+export const formatSorts = (stack: SortSpec[]): string[] => stack.map((s) => `${s.key}:${s.dir}`);
+
 const time = (s: string | null | undefined): number | null => {
   if (!s) return null;
   const n = Date.parse(s);

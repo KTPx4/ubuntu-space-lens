@@ -47,7 +47,23 @@ pub fn open_target(env: &Env, a: &App) -> Option<PathBuf> {
 
 /// Disk analysers also register for `inode/directory`; opening a folder in them is not what the user wants.
 const ANALYZERS: [&str; 6] = ["baobab", "filelight", "qdirstat", "gdmap", "k4dirstat", "disk-usage"];
-const FILE_MANAGERS: [&str; 6] = ["nautilus", "nemo", "dolphin", "thunar", "pcmanfm", "caja"];
+/// Last resort when no registered handler is usable (e.g. `xdg-utils` missing, only an analyser registered).
+const FILE_MANAGERS: [&str; 13] = [
+    "cosmic-files",
+    "nautilus",
+    "nemo",
+    "caja",
+    "thunar",
+    "dolphin",
+    "pcmanfm",
+    "pcmanfm-qt",
+    "io.elementary.files",
+    "peony",
+    "dde-file-manager",
+    "spacefm",
+    "konqueror",
+];
+const DIR_MIME: &str = "inode/directory";
 
 fn is_analyzer(desktop_id: &str) -> bool {
     let l = desktop_id.to_lowercase();
@@ -114,8 +130,222 @@ fn exec_argv(exec: &str, target: &str) -> Vec<String> {
     out
 }
 
-fn detached(cmd: &mut Command) -> std::io::Result<std::process::Child> {
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+/// XDG base directories and `PATH`, read once per call. Explicit so tests can use a fixture.
+#[derive(Debug, Clone, Default)]
+struct Xdg {
+    config_home: PathBuf,
+    config_dirs: Vec<PathBuf>,
+    data_home: PathBuf,
+    data_dirs: Vec<PathBuf>,
+    /// `XDG_CURRENT_DESKTOP` entries, lowercased, in order.
+    desktops: Vec<String>,
+    path: Vec<PathBuf>,
+}
+
+impl Xdg {
+    fn from_env() -> Xdg {
+        let var = |k: &str| std::env::var(k).ok().filter(|v| !v.is_empty());
+        let list = |k: &str, def: &str| -> Vec<PathBuf> {
+            var(k).unwrap_or_else(|| def.into()).split(':').filter(|d| !d.is_empty()).map(PathBuf::from).collect()
+        };
+        let home = var("HOME").map(PathBuf::from).unwrap_or_default();
+        Xdg {
+            config_home: var("XDG_CONFIG_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".config")),
+            config_dirs: list("XDG_CONFIG_DIRS", "/etc/xdg"),
+            data_home: var("XDG_DATA_HOME").map(PathBuf::from).unwrap_or_else(|| home.join(".local/share")),
+            data_dirs: list("XDG_DATA_DIRS", "/usr/local/share:/usr/share"),
+            desktops: var("XDG_CURRENT_DESKTOP").unwrap_or_default().split(':').filter(|d| !d.is_empty()).map(str::to_lowercase).collect(),
+            path: std::env::var_os("PATH").map(|p| std::env::split_paths(&p).collect()).unwrap_or_default(),
+        }
+    }
+
+    /// `applications` directories, most important first.
+    fn app_dirs(&self) -> Vec<PathBuf> {
+        std::iter::once(&self.data_home).chain(&self.data_dirs).map(|d| d.join("applications")).collect()
+    }
+
+    /// `mimeapps.list` files in the precedence order of the XDG MIME Applications spec:
+    /// per directory, the `$desktop-mimeapps.list` files first, then `mimeapps.list`.
+    fn mimeapps_lists(&self) -> Vec<PathBuf> {
+        let mut dirs = vec![self.config_home.clone()];
+        dirs.extend(self.config_dirs.iter().cloned());
+        dirs.extend(self.app_dirs());
+        let mut out = Vec::new();
+        for d in dirs {
+            out.extend(self.desktops.iter().map(|de| d.join(format!("{de}-mimeapps.list"))));
+            out.push(d.join("mimeapps.list"));
+        }
+        out
+    }
+
+    /// Resolve a program like `execvp` would: a path as is, a bare name through `PATH`.
+    fn which(&self, prog: &str) -> Option<PathBuf> {
+        let is_exec = |p: &Path| {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::metadata(p).is_ok_and(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
+        };
+        if prog.contains('/') {
+            let p = PathBuf::from(prog);
+            return is_exec(&p).then_some(p);
+        }
+        self.path.iter().map(|d| d.join(prog)).find(|p| is_exec(p))
+    }
+}
+
+/// `key=value` pairs of one `[group]` of a desktop-entry style file (desktop entry, mimeapps.list, mimeinfo.cache).
+fn ini_group<'a>(text: &'a str, group: &str) -> Vec<(&'a str, &'a str)> {
+    let mut inside = false;
+    let mut out = Vec::new();
+    for line in text.lines().map(str::trim) {
+        if line.starts_with('[') {
+            inside = line == format!("[{group}]");
+        } else if inside && let Some((k, v)) = line.split_once('=') {
+            out.push((k.trim(), v.trim()));
+        }
+    }
+    out
+}
+
+/// Desktop ids listed for `mime` in one group (`a.desktop;b.desktop;`).
+fn ini_ids(text: &str, group: &str, mime: &str) -> Vec<String> {
+    ini_group(text, group)
+        .into_iter()
+        .filter(|(k, _)| *k == mime)
+        .flat_map(|(_, v)| v.split(';').map(str::trim).filter(|s| !s.is_empty()).map(str::to_string).collect::<Vec<_>>())
+        .collect()
+}
+
+/// Desktop ids in `dir` whose `MimeType=` lists `mime` (used when a directory has no `mimeinfo.cache`).
+/// shortcut: subdirectories (`kde4/foo.desktop` = id `kde4-foo.desktop`) are not walked; add if a distro needs it.
+fn ids_with_mime(dir: &Path, mime: &str) -> Vec<String> {
+    let Ok(rd) = std::fs::read_dir(dir) else { return Vec::new() };
+    let mut ids: Vec<String> = rd
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let text = std::fs::read_to_string(e.path()).ok().filter(|_| name.ends_with(".desktop"))?;
+            ini_group(&text, "Desktop Entry")
+                .iter()
+                .any(|(k, v)| *k == "MimeType" && v.split(';').any(|m| m.trim() == mime))
+                .then_some(name)
+        })
+        .collect();
+    ids.sort();
+    ids
+}
+
+/// Desktop ids registered for `inode/directory`, in XDG MIME Applications spec order: every
+/// `[Default Applications]` entry (desktop-specific lists first), then `[Added Associations]`, then
+/// `mimeinfo.cache` of each data dir, minus `[Removed Associations]`. Never asks `xdg-mime`/`gio`.
+fn directory_handlers(x: &Xdg) -> Vec<String> {
+    let lists: Vec<String> = x.mimeapps_lists().iter().filter_map(|p| std::fs::read_to_string(p).ok()).collect();
+    let group = |g: &str| -> Vec<String> { lists.iter().flat_map(|t| ini_ids(t, g, DIR_MIME)).collect() };
+    let removed = group("Removed Associations");
+    let mut assoc = group("Added Associations");
+    for d in x.app_dirs() {
+        match std::fs::read_to_string(d.join("mimeinfo.cache")) {
+            Ok(t) => assoc.extend(ini_ids(&t, "MIME Cache", DIR_MIME)),
+            Err(_) => assoc.extend(ids_with_mime(&d, DIR_MIME)),
+        }
+    }
+    let mut out = group("Default Applications");
+    out.extend(assoc.into_iter().filter(|id| !removed.contains(id)));
+    let mut seen = std::collections::HashSet::new();
+    out.retain(|id| seen.insert(id.clone()));
+    out
+}
+
+/// argv for one handler, or `None` when it must be skipped: a disk analyser, `Hidden=true`, not an
+/// application, a terminal program, no `Exec=`, or its `TryExec`/program is not installed.
+/// shortcut: `OnlyShowIn`/`NotShowIn` are ignored (not used by file managers' directory handlers).
+fn handler_argv(x: &Xdg, id: &str, entry: &str, target: &str) -> Option<Vec<String>> {
+    let kv = ini_group(entry, "Desktop Entry");
+    let get = |k: &str| kv.iter().find(|(key, _)| *key == k).map(|(_, v)| *v);
+    let exec = get("Exec")?;
+    if is_analyzer(id)
+        || is_analyzer(exec)
+        || get("Hidden") == Some("true")
+        || get("Terminal") == Some("true")
+        || get("Type").is_some_and(|t| t != "Application")
+        || get("TryExec").is_some_and(|t| x.which(t).is_none())
+    {
+        return None;
+    }
+    let argv = exec_argv(exec, target);
+    x.which(argv.first()?)?;
+    Some(argv)
+}
+
+/// Commands to try, in order: usable registered handlers, then known file managers found on `PATH`.
+fn file_manager_commands(x: &Xdg, target: &str) -> Vec<(String, Vec<String>)> {
+    let dirs = x.app_dirs();
+    let mut out: Vec<(String, Vec<String>)> = directory_handlers(x)
+        .into_iter()
+        .filter_map(|id| {
+            let text = dirs.iter().find_map(|d| std::fs::read_to_string(d.join(&id)).ok())?;
+            let argv = handler_argv(x, &id, &text, target)?;
+            Some((id, argv))
+        })
+        .collect();
+    let prog = |a: &[String]| a.first().map(|p| Path::new(p).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default());
+    for fm in FILE_MANAGERS {
+        if x.which(fm).is_some() && !out.iter().any(|(_, a)| prog(a).as_deref() == Some(fm)) {
+            out.push((fm.to_string(), vec![fm.to_string(), target.to_string()]));
+        }
+    }
+    out
+}
+
+/// True when `/proc/self/cgroup` puts this process in a systemd service (the daemon). A child started
+/// there counts against the unit's `MemoryMax` and is killed with it on restart (`KillMode=control-group`).
+fn in_service_cgroup(cgroup: &str) -> bool {
+    cgroup.lines().filter_map(|l| l.splitn(3, ':').nth(2)).any(|p| p.rsplit('/').next().is_some_and(|u| u.ends_with(".service")))
+}
+
+fn spawn_detached(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    use std::os::unix::process::CommandExt;
+    session_bus(cmd);
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0).spawn()
+}
+
+/// Wait for the child in a thread so a long-running daemon keeps no zombies.
+fn reap(mut child: std::process::Child) {
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+}
+
+/// Start a file manager detached (own process group). From a service cgroup it goes through
+/// `systemd-run --user --scope --collect` so it leaves the daemon's cgroup; a direct spawn is the fallback.
+fn launch(x: &Xdg, argv: &[String], leave_service: bool) -> std::io::Result<&'static str> {
+    let (prog, args) = argv.split_first().ok_or_else(|| std::io::Error::other("empty command"))?;
+    if leave_service && let Some(sr) = x.which("systemd-run") {
+        let mut cmd = Command::new(sr);
+        cmd.args(["--user", "--scope", "--collect", "--quiet", "--"]).args(argv);
+        if let Ok(mut child) = spawn_detached(&mut cmd) {
+            // systemd-run exits at once when it cannot create the scope; otherwise it becomes the program.
+            let deadline = std::time::Instant::now() + std::time::Duration::from_millis(300);
+            let mut failed = false;
+            while std::time::Instant::now() < deadline {
+                match child.try_wait() {
+                    Ok(Some(st)) => {
+                        failed = !st.success();
+                        break;
+                    }
+                    Ok(None) => std::thread::sleep(std::time::Duration::from_millis(20)),
+                    Err(_) => break,
+                }
+            }
+            if !failed {
+                reap(child);
+                return Ok("systemd-run scope");
+            }
+        }
+    }
+    let mut cmd = Command::new(prog);
+    cmd.args(args);
+    reap(spawn_detached(&mut cmd)?);
+    Ok("direct")
 }
 
 /// Give a child the session bus even when started by the systemd user manager or a bare environment.
@@ -133,89 +363,66 @@ fn session_bus(cmd: &mut Command) {
     }
 }
 
-/// Ask the running file manager (`org.freedesktop.FileManager1`) to show a folder, or to select a file.
-/// Works for any FileManager1 implementation and never involves `inode/directory` handlers.
-fn show_via_dbus(path: &Path, select: bool) -> bool {
-    let method = if select { "ShowItems" } else { "ShowFolders" };
-    let mut cmd = Command::new("gdbus");
+/// `gdbus call --session` and its stdout, or `None` when it failed.
+fn gdbus(x: &Xdg, dest: &str, object: &str, method: &str, args: &[&str]) -> Option<String> {
+    let gdbus = x.which("gdbus")?;
+    let mut cmd = Command::new(gdbus);
     session_bus(&mut cmd);
-    cmd.args([
-        "call",
-        "--session",
-        "--timeout",
-        "5",
-        "--dest",
-        "org.freedesktop.FileManager1",
-        "--object-path",
-        "/org/freedesktop/FileManager1",
-    ])
-    .arg("--method")
-    .arg(format!("org.freedesktop.FileManager1.{method}"))
-    .arg(format!("['{}']", file_uri(path)))
-    .arg("''");
-    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-    cmd.status().map(|s| s.success()).unwrap_or(false)
+    cmd.args(["call", "--session", "--timeout", "3", "--dest", dest, "--object-path", object, "--method", method]).args(args);
+    let out = cmd.stdin(Stdio::null()).stderr(Stdio::null()).output().ok()?;
+    out.status.success().then(|| String::from_utf8_lossy(&out.stdout).into_owned())
 }
 
-fn desktop_file(env: &Env, id: &str) -> Option<PathBuf> {
-    let mut dirs = vec![env.home.join(".local/share/applications")];
-    dirs.extend(
-        std::env::var("XDG_DATA_DIRS")
-            .unwrap_or_else(|_| "/usr/local/share:/usr/share".into())
-            .split(':')
-            .filter(|d| !d.is_empty())
-            .map(|d| Path::new(d).join("applications")),
-    );
-    dirs.into_iter().map(|d| d.join(id)).find(|p| p.is_file())
+const FM1: &str = "org.freedesktop.FileManager1";
+
+/// Whether a `FileManager1` service runs or can be D-Bus activated. Calling it blindly costs the
+/// full call timeout on desktops without one (COSMIC, XFCE, plain X sessions).
+fn file_manager1_available(x: &Xdg) -> bool {
+    let bus = |method: &str, args: &[&str]| gdbus(x, "org.freedesktop.DBus", "/org/freedesktop/DBus", method, args);
+    bus("org.freedesktop.DBus.NameHasOwner", &[FM1]).is_some_and(|o| o.trim() == "(true,)")
+        || bus("org.freedesktop.DBus.ListActivatableNames", &[]).is_some_and(|o| o.contains(&format!("'{FM1}'")))
 }
 
-/// Default handler of `inode/directory` (desktop id), if any.
-fn default_directory_handler() -> Option<String> {
-    let out = Command::new("xdg-mime").args(["query", "default", "inode/directory"]).stderr(Stdio::null()).output().ok()?;
-    let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
-    (out.status.success() && !id.is_empty()).then_some(id)
+/// Ask the file manager (`org.freedesktop.FileManager1`) to show a folder, or to select a file.
+/// Works for any FileManager1 implementation and never involves `inode/directory` handlers.
+fn show_via_dbus(x: &Xdg, path: &Path, select: bool) -> bool {
+    let method = format!("{FM1}.{}", if select { "ShowItems" } else { "ShowFolders" });
+    gdbus(x, FM1, "/org/freedesktop/FileManager1", &method, &[&format!("['{}']", file_uri(path)), "''"]).is_some()
 }
 
-/// Open `dir` with the default file manager, never a disk analyser. Returns how it was opened.
-fn open_with_default_manager(env: &Env, dir: &Path) -> Result<String> {
-    let target = dir.to_string_lossy().into_owned();
-    if let Some(id) = default_directory_handler().filter(|id| !is_analyzer(id))
-        && let Some(argv) = desktop_file(env, &id)
-            .and_then(|f| std::fs::read_to_string(f).ok())
-            .and_then(|t| t.lines().find_map(|l| l.strip_prefix("Exec=").map(str::to_string)))
-            .map(|e| exec_argv(&e, &target))
-            .filter(|a| !a.is_empty())
-    {
-        let mut cmd = Command::new(&argv[0]);
-        cmd.args(&argv[1..]);
-        session_bus(&mut cmd);
-        if detached(&mut cmd).is_ok() {
-            return Ok(format!("default file manager {id}"));
+/// Open `dir` in a file manager, never a disk analyser. Returns how it was opened.
+fn open_in_file_manager(x: &Xdg, dir: &Path, leave_service: bool) -> Result<String> {
+    let target = dir.to_string_lossy();
+    let mut tried = Vec::new();
+    for (name, argv) in file_manager_commands(x, &target) {
+        match launch(x, &argv, leave_service) {
+            Ok(how) => return Ok(format!("{name} ({how})")),
+            Err(e) => tried.push(format!("{name}: {e}")),
         }
     }
-    for fm in FILE_MANAGERS {
-        let mut cmd = Command::new(fm);
-        cmd.arg(&target);
-        session_bus(&mut cmd);
-        if crate::planner::which(fm) && detached(&mut cmd).is_ok() {
-            return Ok(fm.to_string());
-        }
-    }
-    bail!("no file manager found (D-Bus org.freedesktop.FileManager1 is not available and no known file manager is installed)")
+    bail!(
+        "no file manager found: org.freedesktop.FileManager1 is not available, no usable inode/directory handler is registered \
+         and none of {} is installed{}",
+        FILE_MANAGERS.join(", "),
+        if tried.is_empty() { String::new() } else { format!(" (failed: {})", tried.join("; ")) }
+    )
 }
 
-/// Show the app's folder in the file manager: D-Bus `FileManager1` first (`ShowItems` selects the
-/// app's own file, `ShowFolders` opens a folder), then the default file manager, never a disk analyser.
+/// Show the app's folder in the file manager: D-Bus `FileManager1` first when it runs or is activatable
+/// (`ShowItems` selects the app's own file, `ShowFolders` opens a folder), then the registered
+/// `inode/directory` handlers in XDG order, then known file managers. Never a disk analyser, never
+/// `xdg-open`/`gio open` (they cannot skip analysers). Callers with a desktop session (GUI, CLI, MCP)
+/// run this in their own process (D-40); in the daemon the child leaves the service cgroup.
 pub fn open_folder(env: &Env, a: &App, dry_run: bool) -> Result<PathBuf> {
     let dir = open_target(env, a).context("no existing folder known for this app")?;
     if !dry_run {
+        let x = Xdg::from_env();
         let file = a.location.as_deref().map(PathBuf::from).filter(|p| p.is_file());
-        let shown = match &file {
-            Some(f) => show_via_dbus(f, true),
-            None => false,
-        };
-        if !shown && !show_via_dbus(&dir, false) {
-            open_with_default_manager(env, &dir)?;
+        let shown =
+            file_manager1_available(&x) && (file.as_deref().is_some_and(|f| show_via_dbus(&x, f, true)) || show_via_dbus(&x, &dir, false));
+        if !shown {
+            let leave_service = in_service_cgroup(&std::fs::read_to_string("/proc/self/cgroup").unwrap_or_default());
+            open_in_file_manager(&x, &dir, leave_service)?;
         }
     }
     Ok(dir)
@@ -395,6 +602,116 @@ mod tests {
         assert_eq!(exec_argv("nautilus --new-window %U", "/a b"), vec!["nautilus", "--new-window", "/a b"]);
         assert_eq!(exec_argv("\"/opt/My FM/fm\" %i %c %f 100%%", "/x"), vec!["/opt/My FM/fm", "/x", "100%"]);
         assert_eq!(exec_argv("fm", "/x"), vec!["fm"]);
+    }
+
+    fn write(p: &Path, text: &str) {
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        std::fs::write(p, text).unwrap();
+    }
+
+    fn fake_bin(dir: &Path, name: &str) {
+        use std::os::unix::fs::PermissionsExt;
+        let p = dir.join(name);
+        write(&p, "#!/bin/sh\n");
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// This host's case: GNOME's list names a missing Nautilus and then Baobab, the cache lists Baobab
+    /// before CosmicFiles, and there is no `xdg-mime` on PATH. CosmicFiles must come first, Baobab never.
+    #[test]
+    fn directory_handlers_skip_analysers_hidden_and_missing() {
+        let d = tempfile::tempdir().unwrap();
+        let t = d.path();
+        let (bin, share, local) = (t.join("bin"), t.join("usr/share"), t.join("home/.local/share"));
+        for b in ["baobab", "cosmic-files", "ranger", "thunar"] {
+            fake_bin(&bin, b);
+        }
+        let x = Xdg {
+            config_home: t.join("home/.config"),
+            config_dirs: vec![t.join("etc/xdg")],
+            data_home: local.clone(),
+            data_dirs: vec![t.join("usr/local/share"), share.clone()],
+            desktops: vec!["ubuntu".into(), "gnome".into()],
+            path: vec![bin.clone()],
+        };
+        let apps = share.join("applications");
+        write(
+            &apps.join("gnome-mimeapps.list"),
+            "[Default Applications]\ninode/directory=org.gnome.Nautilus.desktop;org.gnome.baobab.desktop\n",
+        );
+        write(
+            &apps.join("mimeinfo.cache"),
+            "[MIME Cache]\ninode/directory=org.gnome.baobab.desktop;com.system76.CosmicFiles.desktop;ranger.desktop;\
+             hidden.desktop;gone.desktop;removed.desktop;thunar.desktop;\n",
+        );
+        write(&apps.join("org.gnome.baobab.desktop"), "[Desktop Entry]\nType=Application\nExec=baobab %U\n");
+        write(
+            &apps.join("com.system76.CosmicFiles.desktop"),
+            "[Desktop Entry]\nType=Application\nTryExec=cosmic-files\nExec=cosmic-files %U\n[Desktop Action new]\nExec=baobab\n",
+        );
+        write(&apps.join("ranger.desktop"), "[Desktop Entry]\nType=Application\nTerminal=true\nExec=ranger %F\n");
+        write(&apps.join("hidden.desktop"), "[Desktop Entry]\nHidden=true\nExec=thunar %F\n");
+        write(&apps.join("gone.desktop"), "[Desktop Entry]\nTryExec=not-installed\nExec=thunar %F\n");
+        write(&apps.join("removed.desktop"), "[Desktop Entry]\nExec=thunar %F\n");
+        write(&apps.join("thunar.desktop"), "[Desktop Entry]\nExec=thunar %F\n");
+        write(&x.config_home.join("mimeapps.list"), "[Removed Associations]\ninode/directory=removed.desktop;\n");
+        // No mimeinfo.cache in the user dir: entries are found through their own MimeType=.
+        write(&local.join("applications/user-fm.desktop"), "[Desktop Entry]\nMimeType=text/plain;inode/directory;\nExec=gone-fm %U\n");
+
+        let ids = directory_handlers(&x);
+        assert_eq!(ids[..3], ["org.gnome.Nautilus.desktop", "org.gnome.baobab.desktop", "user-fm.desktop"]);
+        assert!(!ids.contains(&"removed.desktop".to_string()));
+
+        let cmds = file_manager_commands(&x, "/opt/My App");
+        let names: Vec<&str> = cmds.iter().map(|(n, _)| n.as_str()).collect();
+        // thunar.desktop is a handler, so the plain `thunar` fallback is not added again.
+        assert_eq!(names, ["com.system76.CosmicFiles.desktop", "thunar.desktop"]);
+        assert_eq!(cmds[0].1, ["cosmic-files", "/opt/My App"]);
+        assert!(cmds.iter().all(|(_, a)| !a[0].contains("baobab")), "{cmds:?}");
+    }
+
+    #[test]
+    fn known_file_managers_when_only_an_analyser_is_registered() {
+        let d = tempfile::tempdir().unwrap();
+        let bin = d.path().join("bin");
+        for b in ["baobab", "nemo", "cosmic-files"] {
+            fake_bin(&bin, b);
+        }
+        let x = Xdg { data_dirs: vec![d.path().join("share")], path: vec![bin], ..Default::default() };
+        write(&d.path().join("share/applications/mimeinfo.cache"), "[MIME Cache]\ninode/directory=org.gnome.baobab.desktop;\n");
+        write(&d.path().join("share/applications/org.gnome.baobab.desktop"), "[Desktop Entry]\nExec=baobab %U\n");
+        let cmds = file_manager_commands(&x, "/x");
+        assert_eq!(cmds.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>(), ["cosmic-files", "nemo"]);
+        assert!(file_manager_commands(&Xdg::default(), "/x").is_empty());
+    }
+
+    #[test]
+    fn service_cgroup_detection() {
+        assert!(in_service_cgroup("0::/user.slice/user-1000.slice/user@1000.service/app.slice/slens.service\n"));
+        assert!(in_service_cgroup("1:name=systemd:/user.slice/user-1000.slice/user@1000.service/app.slice/slens.service\n"));
+        assert!(!in_service_cgroup("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-gnome-x-1.scope\n"));
+        assert!(!in_service_cgroup("0::/user.slice/user-1000.slice/session-2.scope\n"));
+        assert!(!in_service_cgroup("0::/\n"));
+        assert!(!in_service_cgroup(""));
+    }
+
+    #[test]
+    fn launch_runs_the_command_detached() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let (script, mark) = (d.path().join("fm"), d.path().join("launched"));
+        write(&script, &format!("#!/bin/sh\necho \"$1\" > '{}'\n", mark.display()));
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let x = Xdg { path: vec![d.path().into()], ..Default::default() };
+        // No systemd-run on this PATH: the direct spawn is used even when asked to leave the service.
+        assert_eq!(launch(&x, &[script.to_string_lossy().into_owned(), "/a b".into()], true).unwrap(), "direct");
+        for _ in 0..100 {
+            if std::fs::read_to_string(&mark).is_ok_and(|s| s == "/a b\n") {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        panic!("fake file manager did not run");
     }
 
     #[test]
