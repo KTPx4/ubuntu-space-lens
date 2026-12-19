@@ -1,0 +1,48 @@
+[workspace]
+resolver = "3"
+members = ["crates/slens-core", "crates/slens-cli", "crates/slens-helper"]
+# The GUI needs webkit2gtk dev headers; keep it out of the default build.
+default-members = ["crates/slens-core", "crates/slens-cli", "crates/slens-helper"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+rust-version = "1.92"
+authors = ["SpaceLens contributors"]
+
+[workspace.dependencies]
+slens-core = { path = "crates/slens-core", default-features = false }
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+libc = "0.2"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+rayon = "1"
+flate2 = "1"
+sha2 = "0.10"
+hex = "0.4"
+toml = "0.9"
+tokio = { version = "1", features = ["rt", "net", "io-util", "macros", "sync", "time", "signal"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "json", "query", "tokio"] }
+tower = { version = "0.5", features = ["util"] }
+utoipa = { version = "5", features = ["preserve_order"] }
+inotify = { version = "0.11", default-features = false }
+clap = { version = "4", features = ["derive", "env", "wrap_help"] }
+clap_complete = "4"
+clap_mangen = "0.3"
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 1
