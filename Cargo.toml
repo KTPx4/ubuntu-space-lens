@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/slens-core", "crates/slens-cli", "crates/slens-helper"]
+members = ["crates/slens-core", "crates/slens-cli", "crates/slens-helper", "gui/src-tauri"]
 # The GUI needs webkit2gtk dev headers; keep it out of the default build.
 default-members = ["crates/slens-core", "crates/slens-cli", "crates/slens-helper"]
 

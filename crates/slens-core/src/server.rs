@@ -393,6 +393,21 @@ async fn audit(State(st): State<AppState>, Query(p): Query<LimitParams>) -> Json
     Json(st.svc.audit(p.limit.unwrap_or(100)))
 }
 
+#[utoipa::path(get, path = "/v1/tokens", responses((status = 200), (status = 403, description = "GUI only", body = ApiError)))]
+async fn tokens(State(st): State<AppState>, Extension(c): Extension<Caller>) -> ApiResult<Json<Value>> {
+    blocking(move || st.svc.tokens_list(&c)).await.map(Json)
+}
+
+#[utoipa::path(post, path = "/v1/tokens", request_body = TokenRequest, responses((status = 200), (status = 403, body = ApiError)))]
+async fn token_create(State(st): State<AppState>, Extension(c): Extension<Caller>, Json(r): Json<TokenRequest>) -> ApiResult<Json<Value>> {
+    blocking(move || st.svc.token_create(&r, &c)).await.map(Json)
+}
+
+#[utoipa::path(delete, path = "/v1/tokens/{name}", params(("name" = String, Path)), responses((status = 200), (status = 404, body = ApiError)))]
+async fn token_revoke(State(st): State<AppState>, Extension(c): Extension<Caller>, Path(name): Path<String>) -> ApiResult<Json<Value>> {
+    blocking(move || st.svc.token_revoke(&name, &c)).await.map(Json)
+}
+
 #[utoipa::path(get, path = "/v1/backups", responses((status = 200)))]
 async fn backups(State(st): State<AppState>) -> Json<Value> {
     Json(st.svc.backups())
@@ -511,6 +526,8 @@ pub fn router(st: AppState) -> Router {
         .route("/v1/plans/{id}/execute", post(plan_execute))
         .route("/v1/settings", get(settings_get).put(settings_put))
         .route("/v1/themes", get(themes).post(theme_import))
+        .route("/v1/tokens", get(tokens).post(token_create))
+        .route("/v1/tokens/{name}", axum::routing::delete(token_revoke))
         .route("/v1/audit", get(audit))
         .route("/v1/backups", get(backups))
         .route("/openapi.json", get(|| async { ([(header::CONTENT_TYPE, "application/json")], openapi_json()) }))

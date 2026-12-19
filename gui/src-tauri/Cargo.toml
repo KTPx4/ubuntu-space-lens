@@ -1,0 +1,30 @@
+[package]
+name = "spacelens-gui"
+description = "SpaceLens desktop GUI (Tauri 2)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "spacelens-gui"
+path = "src/main.rs"
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = [] }
+slens-core = { workspace = true, features = ["full"] }
+serde.workspace = true
+serde_json.workspace = true
+anyhow.workspace = true
+axum.workspace = true
+tower.workspace = true
+tokio.workspace = true
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
+base64 = "0.22"
+
+[features]
+# Tauri CLI enables this for production builds (assets embedded, no dev server).
+custom-protocol = ["tauri/custom-protocol"]

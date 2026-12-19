@@ -65,6 +65,9 @@ pub struct CleanupRequest {
     /// `safe` (caches/junk only, default), `balanced` (+ orphans, old kernels, unused apps keeping their data),
     /// `aggressive` (+ unused apps' user data and apps with unknown last use).
     pub strategy: Option<String>,
+    /// Clean exactly these reclaimable item ids (from `list_reclaimable`).
+    #[serde(default)]
+    pub reclaim_ids: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, ToSchema)]
@@ -538,6 +541,32 @@ pub fn create_cleanup(ctx: &PlanCtx, req: &CleanupRequest, created_by: &str) -> 
         p.kind = PlanKind::Cleanup;
         p.content_hash = recompute_hash(&p);
         return Ok(p);
+    }
+    if let Some(ids) = &req.reclaim_ids
+        && !ids.is_empty()
+    {
+        let mut steps = Vec::new();
+        let mut warnings = Vec::new();
+        for id in ids {
+            let r =
+                ctx.reclaim.iter().find(|r| &r.id == id).ok_or_else(|| PlanError::BadRequest(format!("unknown reclaimable id '{id}'")))?;
+            match reclaim_step(ctx, r)? {
+                Some(s) => steps.push(s),
+                None => warnings.push(format!("{id}: no cleanup action")),
+            }
+        }
+        if steps.is_empty() {
+            return Err(PlanError::BadRequest("nothing to clean".into()));
+        }
+        let total: u64 = steps.iter().map(|s| s.est_bytes).sum();
+        return Ok(finish(
+            PlanKind::Cleanup,
+            format!("Clean {} item(s) (~{})", steps.len(), human_bytes(total)),
+            steps,
+            created_by,
+            ctx.cfg,
+            warnings,
+        ));
     }
     let strategy = req.strategy.as_deref().unwrap_or("safe");
     if !["safe", "balanced", "aggressive"].contains(&strategy) {

@@ -1,0 +1,7 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Main window: core events only. App commands proxy to the SpaceLens API; no shell, fs or http plugins.",
+  "windows": ["main"],
+  "permissions": ["core:default"]
+}

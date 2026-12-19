@@ -57,7 +57,7 @@ pub fn build(env: &Env, cfg: &Config, store: &Store) -> Result<Built> {
     let t = now();
     let view = query::load_view(store, cfg)?;
     let meta = query::freshness(env, Some(store), cfg, false);
-    let disk: Disk = crate::util::disk_usage(&env.sys("/"));
+    let disk: Disk = crate::util::disk_usage(&env.disk_path());
     let home_disk: Disk = crate::util::disk_usage(&env.home);
     let rec = store.load_reclaimable()?;
     let ups = store.load_updates()?;

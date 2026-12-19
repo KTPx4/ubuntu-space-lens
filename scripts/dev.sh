@@ -3,7 +3,7 @@
 # Node + webkit2gtk-4.1 dev headers + lintian). The host needs only Docker.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-IMAGE="${SLENS_BUILD_IMAGE:-spacelens-build:1}"
+IMAGE="${SLENS_BUILD_IMAGE:-spacelens-build:2}"
 if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
   docker build -t "$IMAGE" -f "$ROOT/packaging/docker/Dockerfile.build" "$ROOT/packaging/docker"
 fi

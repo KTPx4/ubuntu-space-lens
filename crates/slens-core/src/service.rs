@@ -162,6 +162,15 @@ pub struct ShortcutRequest {
     pub target: crate::actions::ShortcutTarget,
 }
 
+#[derive(Deserialize, Serialize, Clone, Debug, ToSchema)]
+pub struct TokenRequest {
+    pub name: String,
+    /// Any of `read`, `propose`, `execute`.
+    pub scopes: Vec<String>,
+    /// Days until expiry (0 = never, default 90).
+    pub days: Option<u32>,
+}
+
 #[derive(Deserialize, Serialize, Clone, Debug, ToSchema, Default)]
 pub struct ApproveRequest {
     /// Required when the plan's `strong_confirm_required` is true.
@@ -240,7 +249,7 @@ impl Service {
             daemon_running,
             scanning,
             progress,
-            disk: crate::util::disk_usage(&self.env.sys("/")),
+            disk: crate::util::disk_usage(&self.env.disk_path()),
             atime_mode: crate::util::atime_mode(&mounts, "/"),
             ..Default::default()
         };
@@ -297,7 +306,7 @@ impl Service {
         let view = query::load_view(&store, &cfg)?;
         let rec = store.load_reclaimable()?;
         let ups = store.load_updates()?;
-        let mut s = Summary { disk: crate::util::disk_usage(&self.env.sys("/")), unused_days: cfg.unused_days, ..Default::default() };
+        let mut s = Summary { disk: crate::util::disk_usage(&self.env.disk_path()), unused_days: cfg.unused_days, ..Default::default() };
         for a in &view.apps {
             *s.counts.entry(a.source().as_str().into()).or_default() += 1;
             *s.bytes_by_source.entry(a.source().as_str().into()).or_default() += a.size_on_disk.or(a.installed_size_est).unwrap_or(0);
@@ -706,6 +715,39 @@ impl Service {
         let canonical = serde_json::to_string_pretty(&th).unwrap_or_default();
         crate::util::write_atomic(&self.env.themes_dir().join(format!("{}.json", th.id)), canonical.as_bytes(), 0o644)?;
         Ok(th)
+    }
+
+    pub fn tokens_list(&self, caller: &Caller) -> ApiResult<Value> {
+        caller.require(Scope::Approve)?;
+        let f = crate::tokens::load(&self.env);
+        let v: Vec<Value> = f
+            .tokens
+            .iter()
+            .map(|t| {
+                json!({ "name": t.name, "scopes": t.scopes, "created_at": ts_opt::to_rfc3339(t.created_at),
+                             "expires_at": if t.expires_at == 0 { Value::Null } else { json!(ts_opt::to_rfc3339(t.expires_at)) } })
+            })
+            .collect();
+        Ok(json!({ "tokens": v }))
+    }
+
+    pub fn token_create(&self, req: &TokenRequest, caller: &Caller) -> ApiResult<Value> {
+        caller.require(Scope::Approve)?;
+        let scopes = Scope::parse_list(&req.scopes.join(",")).map_err(|e| ApiError::bad(e.to_string()))?;
+        if scopes.contains(&Scope::Approve) {
+            return Err(ApiError::bad("the approve scope cannot be given to tokens"));
+        }
+        let secret =
+            crate::tokens::create(&self.env, &req.name, scopes, req.days.unwrap_or(90)).map_err(|e| ApiError::bad(e.to_string()))?;
+        crate::audit::record(&self.env, &caller.actor, "token_create", &json!({ "name": req.name, "scopes": req.scopes }), "created");
+        Ok(json!({ "name": req.name, "token": secret, "note": "Shown once. Use as `Authorization: Bearer <token>`." }))
+    }
+
+    pub fn token_revoke(&self, name: &str, caller: &Caller) -> ApiResult<Value> {
+        caller.require(Scope::Approve)?;
+        let ok = crate::tokens::revoke(&self.env, name)?;
+        crate::audit::record(&self.env, &caller.actor, "token_revoke", &json!({ "name": name }), if ok { "revoked" } else { "not found" });
+        if ok { Ok(json!({ "revoked": name })) } else { Err(ApiError::not_found(name)) }
     }
 
     pub fn audit(&self, n: usize) -> Value {

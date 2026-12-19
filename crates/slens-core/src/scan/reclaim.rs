@@ -163,28 +163,29 @@ pub fn scan(inp: &ReclaimInput) -> Vec<Reclaimable> {
         out.push(it);
     }
 
-    // Flatpak: unused runtimes.
-    if !inp.fp_unused.is_empty() {
+    // Flatpak: unused runtimes, one item per installation (system needs root, user does not).
+    for inst in ["system", "user"] {
         let mut bytes = 0;
         let mut targets = Vec::new();
         for &i in inp.fp_unused {
             let r = &inp.fp_refs[i];
+            if r.installation != inst {
+                continue;
+            }
             let id = r.app_id();
             bytes += inp.apps.iter().find(|a| a.id == id).and_then(|a| a.size_on_disk).unwrap_or(0);
             targets.push(format!("{}:{}", r.installation, r.ref_string()));
         }
-        let mut it = item(
-            "flatpak_unused",
-            "flatpak_unused",
-            format!("{} unused Flatpak runtime(s)", targets.len()),
-            bytes,
-            "flatpak_uninstall_unused",
-            Risk::Low,
-            true,
-        );
+        if targets.is_empty() {
+            continue;
+        }
+        let id = if inst == "system" { "flatpak_unused".to_string() } else { "flatpak_unused:user".to_string() };
+        let title = format!("{} unused Flatpak runtime(s) ({inst})", targets.len());
+        let mut it = item(&id, "flatpak_unused", title, bytes, "flatpak_uninstall_unused", Risk::Low, inst == "system");
         it.estimate = true;
         it.targets = targets;
-        it.details = "Runtimes no installed app needs (`flatpak uninstall --unused`). Estimate: flatpak decides the final set.".into();
+        it.details =
+            format!("Runtimes no installed app needs (`flatpak uninstall --{inst} --unused`). Estimate: flatpak decides the final set.");
         out.push(it);
     }
 

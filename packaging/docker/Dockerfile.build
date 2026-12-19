@@ -22,4 +22,9 @@ RUN curl -fsSL "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-l
       | tar -xJ -C /opt && mv "/opt/node-v${NODE_VERSION}-linux-x64" /opt/node \
     && npm install -g pnpm@12.5.1 && chmod -R a+rwX /opt/node
 
+# GUI screenshots and benchmarks in a virtual X server.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      xvfb xauth dbus dbus-x11 python3-gi gir1.2-gtk-3.0 libgl1-mesa-dri fonts-noto-core fonts-inter \
+    && apt-get clean
+
 WORKDIR /work

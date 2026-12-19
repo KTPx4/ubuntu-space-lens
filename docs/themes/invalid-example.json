@@ -1,0 +1,15 @@
+{
+  "id": "Bad Theme!",
+  "name": "",
+  "version": 2,
+  "appearance": "dark",
+  "tokens": {
+    "dark": {
+      "bg": "url(https://evil.example/x.png)",
+      "accent": "red",
+      "radius": 999,
+      "font": "Comic Sans"
+    }
+  },
+  "css": "body{display:none}"
+}

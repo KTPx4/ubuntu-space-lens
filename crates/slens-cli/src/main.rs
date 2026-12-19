@@ -233,6 +233,9 @@ enum Cmd {
     /// Generate the man page.
     #[command(hide = true)]
     Manpage,
+    /// Build a fake system root for tests and demos (never touches the real system).
+    #[command(hide = true)]
+    DevFixture { dir: PathBuf },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -767,6 +770,14 @@ fn run(ctx: &Ctx, cmd: Cmd) -> Result<i32> {
             clap_mangen::Man::new(Cli::command()).render(&mut std::io::stdout())?;
             Ok(0)
         }
+        Cmd::DevFixture { dir } => {
+            if dir.exists() && std::fs::read_dir(&dir)?.next().is_some() {
+                anyhow::bail!("{} is not empty", dir.display());
+            }
+            slens_core::testkit::build_fixture(&dir)?;
+            println!("fixture root created at {}", dir.display());
+            Ok(0)
+        }
     }
 }
 
@@ -985,6 +996,7 @@ fn plan_cmd(ctx: &Ctx, svc: &Service, caller: &Caller, cmd: PlanCmd) -> Result<i
                     target_bytes: target.map(SizeArg::Text),
                     app_ids: if apps.is_empty() { None } else { Some(apps) },
                     strategy: Some(strategy),
+                    reclaim_ids: None,
                 }),
                 PlanKindCmd::Uninstall { ids, purge_data, no_autoremove } => CreatePlanRequest::Uninstall(UninstallRequest {
                     app_ids: ids,

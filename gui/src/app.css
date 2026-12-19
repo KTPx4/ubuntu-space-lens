@@ -1,0 +1,443 @@
+/* SpaceLens "Liquid Glass" styles. All colors come from theme tokens
+   (CSS variables set by src/lib/themes.ts). */
+
+:root {
+  --spring: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+  --dur: 320ms;
+  --font: 'Inter', 'Cantarell', 'Ubuntu', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --mono: 'JetBrains Mono', 'Ubuntu Mono', ui-monospace, monospace;
+  color-scheme: dark;
+}
+:root[data-mode='light'] {
+  color-scheme: light;
+}
+
+* {
+  box-sizing: border-box;
+}
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  font-family: var(--font);
+  font-size: 14px;
+  color: var(--text);
+  -webkit-font-smoothing: antialiased;
+}
+/* Only the canvas gets the base color: a body background would paint over
+   the negative z-index wallpaper/aurora layers. */
+html {
+  background: var(--bg);
+}
+body {
+  background: transparent;
+}
+#app {
+  height: 100%;
+}
+::selection {
+  background: var(--selection);
+}
+
+/* ---------- Background: wallpaper (pre-blurred) or theme aurora ---------- */
+.backdrop {
+  position: fixed;
+  inset: -40px;
+  z-index: -3;
+  background:
+    radial-gradient(40% 50% at 15% 20%, var(--bg-gradient-1), transparent 70%),
+    radial-gradient(45% 55% at 85% 25%, var(--bg-gradient-2), transparent 70%),
+    radial-gradient(50% 60% at 55% 95%, var(--bg-gradient-3), transparent 70%),
+    var(--bg);
+  filter: saturate(1.1);
+}
+.backdrop.wall {
+  background-size: cover;
+  background-position: center;
+}
+.backdrop-tint {
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  background: linear-gradient(180deg, color-mix(in srgb, var(--bg) 18%, transparent), color-mix(in srgb, var(--bg) 42%, transparent));
+}
+.noise {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: var(--noise);
+  mix-blend-mode: overlay;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ---------- Glass ---------- */
+/* Only top-level surfaces use backdrop-filter (stacked blurs are expensive). */
+.glass {
+  position: relative;
+  background: var(--glass-bg);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+  backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+  border-radius: var(--radius);
+  border: 1px solid var(--glass-border);
+  box-shadow:
+    inset 0 1px 0 0 var(--glass-highlight),
+    inset 0 -1px 1px 0 color-mix(in srgb, var(--glass-shadow) 40%, transparent),
+    inset 0 0 24px 0 color-mix(in srgb, var(--glass-highlight) 12%, transparent),
+    0 18px 50px -18px color-mix(in srgb, var(--glass-shadow) calc(var(--shadow-strength) * 100%), transparent),
+    0 2px 8px color-mix(in srgb, var(--glass-shadow) calc(var(--shadow-strength) * 40%), transparent);
+  isolation: isolate;
+}
+/* Gradient rim highlight. */
+.glass::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(
+    140deg,
+    color-mix(in srgb, white calc(var(--specular) * 85%), transparent),
+    transparent 35%,
+    transparent 65%,
+    color-mix(in srgb, white calc(var(--specular) * 35%), transparent)
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+  z-index: 1;
+}
+/* Specular sheen: soft light from the top edge, fading out (no hard edges). */
+.glass::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background:
+    radial-gradient(120% 60% at 50% -10%, color-mix(in srgb, white calc(var(--specular) * 14%), transparent), transparent 60%),
+    linear-gradient(180deg, color-mix(in srgb, white calc(var(--specular) * 5%), transparent), transparent 35%);
+  pointer-events: none;
+  z-index: 0;
+}
+.glass > * {
+  position: relative;
+  z-index: 2;
+}
+/* Overlays (drawer, modal, toast) must stay readable even where
+   backdrop-filter is unavailable (software rendering): use a denser fill. */
+.glass.overlay {
+  background: color-mix(in srgb, var(--bg) 80%, transparent);
+}
+.panel {
+  background: var(--glass-bg-strong);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-small);
+}
+
+/* ---------- Layout ---------- */
+.shell {
+  display: grid;
+  grid-template-columns: 228px 1fr;
+  gap: 14px;
+  height: 100%;
+  padding: 14px;
+}
+.sidebar {
+  display: flex;
+  flex-direction: column;
+  padding: 18px 12px;
+  gap: 4px;
+}
+.brand {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 10px 18px;
+  font-weight: 700;
+  font-size: 17px;
+  letter-spacing: 0.2px;
+}
+.brand img {
+  width: 30px;
+  height: 30px;
+}
+.nav-btn {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--radius-small);
+  background: transparent;
+  color: var(--text-muted);
+  font: inherit;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background var(--dur) var(--ease), color var(--dur) var(--ease), transform var(--dur) var(--spring);
+}
+.nav-btn:hover {
+  background: color-mix(in srgb, var(--glass-highlight) 18%, transparent);
+  color: var(--text);
+}
+.nav-btn:active {
+  transform: scale(0.97);
+}
+.nav-btn.active {
+  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  color: var(--text);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, white 25%, transparent);
+}
+.nav-btn svg {
+  width: 18px;
+  height: 18px;
+  flex: none;
+}
+.main {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 2px;
+}
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+}
+.topbar h1 {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 700;
+  flex: 1;
+}
+
+/* ---------- Controls ---------- */
+.btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--glass-border);
+  background: color-mix(in srgb, var(--glass-highlight) 14%, transparent);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: transform var(--dur) var(--spring), background var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+  box-shadow: inset 0 1px 0 color-mix(in srgb, white 30%, transparent);
+}
+.btn:hover {
+  transform: translateY(-1px) scale(1.02);
+  background: color-mix(in srgb, var(--glass-highlight) 24%, transparent);
+}
+.btn:active {
+  transform: scale(0.97);
+}
+.btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  transform: none;
+}
+.btn.primary {
+  background: var(--accent);
+  color: var(--accent-contrast);
+  border-color: transparent;
+}
+.btn.danger {
+  background: color-mix(in srgb, var(--danger) 85%, transparent);
+  color: white;
+  border-color: transparent;
+}
+.btn.small {
+  padding: 5px 10px;
+  font-size: 12.5px;
+}
+.btn svg {
+  width: 16px;
+  height: 16px;
+}
+input[type='text'],
+input[type='number'],
+input[type='search'],
+select {
+  font: inherit;
+  color: var(--text);
+  background: color-mix(in srgb, var(--glass-bg-strong) 80%, transparent);
+  border: 1px solid var(--glass-border);
+  border-radius: var(--radius-small);
+  padding: 8px 12px;
+  outline: none;
+  transition: border-color var(--dur) var(--ease), box-shadow var(--dur) var(--ease);
+}
+select option {
+  color: #111;
+}
+input:focus,
+select:focus {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent) 30%, transparent);
+}
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--accent);
+  width: 16px;
+  height: 16px;
+}
+.chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  background: color-mix(in srgb, var(--glass-highlight) 16%, transparent);
+  border: 1px solid color-mix(in srgb, var(--glass-border) 70%, transparent);
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+.chip.accent {
+  background: color-mix(in srgb, var(--accent) 24%, transparent);
+  color: var(--text);
+}
+.chip.warn {
+  background: color-mix(in srgb, var(--warning) 25%, transparent);
+  color: var(--text);
+}
+.chip.bad {
+  background: color-mix(in srgb, var(--danger) 25%, transparent);
+  color: var(--text);
+}
+.chip.good {
+  background: color-mix(in srgb, var(--success) 25%, transparent);
+  color: var(--text);
+}
+.muted {
+  color: var(--text-muted);
+}
+.faint {
+  color: var(--text-faint);
+}
+.mono {
+  font-family: var(--mono);
+  font-size: 12px;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+.grid {
+  display: grid;
+  gap: 14px;
+}
+.card {
+  padding: 18px;
+}
+.card h2 {
+  margin: 0 0 12px;
+  font-size: 15px;
+  font-weight: 700;
+}
+.stat .v {
+  font-size: 26px;
+  font-weight: 750;
+  letter-spacing: -0.5px;
+}
+.stat .l {
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+.row-btn {
+  display: grid;
+  align-items: center;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  padding: 0 12px;
+  border-radius: var(--radius-small);
+  cursor: pointer;
+  transition: background 160ms var(--ease);
+}
+.row-btn:hover {
+  background: color-mix(in srgb, var(--glass-highlight) 14%, transparent);
+}
+.row-btn.sel {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+.ellipsis {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.scrim {
+  position: fixed;
+  inset: 0;
+  background: color-mix(in srgb, var(--bg) 45%, transparent);
+  z-index: 40;
+}
+.toasts {
+  position: fixed;
+  right: 24px;
+  bottom: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  z-index: 100;
+}
+.toast {
+  padding: 12px 16px;
+  max-width: 460px;
+}
+.toast.err {
+  border-color: color-mix(in srgb, var(--danger) 60%, transparent);
+}
+.progress {
+  height: 4px;
+  border-radius: 99px;
+  background: color-mix(in srgb, var(--glass-highlight) 20%, transparent);
+  overflow: hidden;
+}
+.progress > div {
+  height: 100%;
+  background: var(--accent);
+  transition: width 300ms var(--ease);
+}
+:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --dur: 0ms;
+  }
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0ms !important;
+    transition-duration: 0ms !important;
+  }
+}
+:root.reduced * {
+  transition-duration: 0ms !important;
+  animation-duration: 0ms !important;
+}

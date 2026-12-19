@@ -78,6 +78,12 @@ impl Env {
         p.to_string_lossy().into_owned()
     }
 
+    /// Filesystem whose usage is reported as "the disk" (`/` by default;
+    /// `SLENS_DISK_PATH` overrides it, e.g. when running inside a container).
+    pub fn disk_path(&self) -> PathBuf {
+        env_path("SLENS_DISK_PATH").unwrap_or_else(|| self.sys("/"))
+    }
+
     pub fn home_path(&self, rel: &str) -> PathBuf {
         self.home.join(rel)
     }

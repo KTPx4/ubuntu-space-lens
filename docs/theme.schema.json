@@ -1,0 +1,223 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://spacelens.invalid/theme.schema.json",
+  "title": "SpaceLens theme",
+  "description": "Design tokens only. Colors are #rrggbb or #rrggbbaa; numbers are bounded. No CSS, URLs or other keys are accepted. Max file size 16 KiB.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "id",
+    "name",
+    "version",
+    "appearance",
+    "tokens"
+  ],
+  "properties": {
+    "$schema": {
+      "type": "string"
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9-]{1,40}$"
+    },
+    "name": {
+      "type": "string",
+      "minLength": 1,
+      "maxLength": 60
+    },
+    "author": {
+      "type": "string",
+      "maxLength": 80
+    },
+    "version": {
+      "const": 1
+    },
+    "appearance": {
+      "enum": [
+        "light",
+        "dark",
+        "both"
+      ],
+      "description": "Which token sets the theme provides; 'light'/'dark' force that mode."
+    },
+    "tokens": {
+      "type": "object",
+      "additionalProperties": false,
+      "minProperties": 1,
+      "properties": {
+        "light": {
+          "$ref": "#/$defs/tokenMap"
+        },
+        "dark": {
+          "$ref": "#/$defs/tokenMap"
+        }
+      }
+    }
+  },
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "appearance": {
+            "const": "both"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "tokens": {
+            "required": [
+              "light",
+              "dark"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "appearance": {
+            "const": "light"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "tokens": {
+            "required": [
+              "light"
+            ]
+          }
+        }
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "appearance": {
+            "const": "dark"
+          }
+        }
+      },
+      "then": {
+        "properties": {
+          "tokens": {
+            "required": [
+              "dark"
+            ]
+          }
+        }
+      }
+    }
+  ],
+  "$defs": {
+    "color": {
+      "type": "string",
+      "pattern": "^#([0-9a-fA-F]{6}|[0-9a-fA-F]{8})$"
+    },
+    "tokenMap": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "bg": {
+          "$ref": "#/$defs/color"
+        },
+        "bg-gradient-1": {
+          "$ref": "#/$defs/color"
+        },
+        "bg-gradient-2": {
+          "$ref": "#/$defs/color"
+        },
+        "bg-gradient-3": {
+          "$ref": "#/$defs/color"
+        },
+        "glass-bg": {
+          "$ref": "#/$defs/color"
+        },
+        "glass-bg-strong": {
+          "$ref": "#/$defs/color"
+        },
+        "glass-border": {
+          "$ref": "#/$defs/color"
+        },
+        "glass-highlight": {
+          "$ref": "#/$defs/color"
+        },
+        "glass-shadow": {
+          "$ref": "#/$defs/color"
+        },
+        "text": {
+          "$ref": "#/$defs/color"
+        },
+        "text-muted": {
+          "$ref": "#/$defs/color"
+        },
+        "text-faint": {
+          "$ref": "#/$defs/color"
+        },
+        "accent": {
+          "$ref": "#/$defs/color"
+        },
+        "accent-contrast": {
+          "$ref": "#/$defs/color"
+        },
+        "danger": {
+          "$ref": "#/$defs/color"
+        },
+        "warning": {
+          "$ref": "#/$defs/color"
+        },
+        "success": {
+          "$ref": "#/$defs/color"
+        },
+        "selection": {
+          "$ref": "#/$defs/color"
+        },
+        "radius": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 40,
+          "description": "Corner radius of glass panels, px"
+        },
+        "radius-small": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 24,
+          "description": "Radius of inner elements, px"
+        },
+        "blur": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 60,
+          "description": "backdrop-filter blur, px"
+        },
+        "saturate": {
+          "type": "number",
+          "minimum": 50,
+          "maximum": 250,
+          "description": "backdrop-filter saturate, %"
+        },
+        "noise": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 0.2,
+          "description": "Opacity of the noise overlay"
+        },
+        "shadow-strength": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Strength of drop shadows"
+        },
+        "specular": {
+          "type": "number",
+          "minimum": 0,
+          "maximum": 1,
+          "description": "Strength of the specular rim and sheen"
+        }
+      },
+      "description": "Missing tokens fall back to the Aurora theme."
+    }
+  }
+}
