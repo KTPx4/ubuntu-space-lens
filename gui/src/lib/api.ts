@@ -49,6 +49,8 @@ export function testRects(): Record<string, { x: number; y: number; w: number; h
 export const benchReport = (report: unknown) => invoke('bench_report', { report });
 export const exportTheme = (id: string, jsonText: string) => invoke<string>('export_theme', { id, jsonText });
 
+export const exportPrompt = (text: string) => invoke<string>('export_prompt', { text });
+
 export function onProgress(cb: (p: any) => void) {
   return listen('scan-progress', (e) => cb(e.payload));
 }

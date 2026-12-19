@@ -17,6 +17,10 @@
     shield: 'M12 3l8 3v6c0 4.5-3.4 8.3-8 9-4.6-.7-8-4.5-8-9V6z',
     tag: 'M3 12V4h8l10 10-8 8zM7.5 7.5h.01',
     sparkle: 'M12 2v6M12 16v6M2 12h6M16 12h6',
+    minimize: 'M5 12h14',
+    maximize: 'M5 5h14v14H5z',
+    restore: 'M9 9h10v10H9zM5 15V5h10',
+    copy: 'M9 9h11v11H9zM5 15V4h11',
     ai: 'M12 3l2 5 5 2-5 2-2 5-2-5-5-2 5-2z',
   };
 </script>

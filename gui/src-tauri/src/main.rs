@@ -252,6 +252,19 @@ fn export_theme(state: State<'_, Backend>, id: String, json_text: String) -> Res
     Ok(p.to_string_lossy().into_owned())
 }
 
+/// Saves the "API prompt" markdown to ~/Downloads/spacelens-api-prompt.md.
+#[tauri::command]
+fn export_prompt(state: State<'_, Backend>, text: String) -> Result<String, String> {
+    if text.len() > 256 * 1024 {
+        return Err("prompt larger than 256 KiB".into());
+    }
+    let dir = state.env.home.join("Downloads");
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let p = dir.join("spacelens-api-prompt.md");
+    std::fs::write(&p, text).map_err(|e| e.to_string())?;
+    Ok(p.to_string_lossy().into_owned())
+}
+
 fn forward_events(app: AppHandle, env: Env, key: String) {
     std::thread::spawn(move || {
         loop {
@@ -289,7 +302,7 @@ fn main() {
     let (env2, key2) = (env.clone(), key.clone());
     let result = tauri::Builder::default()
         .manage(Backend { env, key, router: r, started })
-        .invoke_handler(tauri::generate_handler![api, boot, wallpaper, ready, bench_report, export_theme])
+        .invoke_handler(tauri::generate_handler![api, boot, wallpaper, ready, bench_report, export_theme, export_prompt])
         .setup(move |app| {
             forward_events(app.handle().clone(), env2.clone(), key2.clone());
             Ok(())
