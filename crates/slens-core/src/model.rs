@@ -244,6 +244,7 @@ pub enum PlanKind {
     Cleanup,
     Uninstall,
     Update,
+    DevClean,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, ToSchema)]
@@ -296,6 +297,8 @@ pub enum StepAction {
     /// Delete the contents of user cache directories.
     CleanUserCache,
     RemoveShortcuts,
+    /// Delete dependency/build folders of dev projects (own guard in `dev.rs`, re-checked at execution).
+    DeleteDevArtifacts,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, ToSchema)]

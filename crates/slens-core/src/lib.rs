@@ -18,6 +18,8 @@ pub mod client;
 #[cfg(feature = "full")]
 pub mod config;
 #[cfg(feature = "full")]
+pub mod dev;
+#[cfg(feature = "full")]
 pub mod env;
 #[cfg(feature = "full")]
 pub mod executor;
@@ -32,7 +34,11 @@ pub mod scan;
 #[cfg(feature = "full")]
 pub mod server;
 #[cfg(feature = "full")]
+pub mod server_dev;
+#[cfg(feature = "full")]
 pub mod service;
+#[cfg(feature = "full")]
+pub mod service_dev;
 #[cfg(feature = "full")]
 pub mod snapshot;
 #[cfg(feature = "full")]

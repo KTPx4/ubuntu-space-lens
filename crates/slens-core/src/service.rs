@@ -145,7 +145,7 @@ pub struct Service {
 
 #[derive(Deserialize, Serialize, Clone, Debug, ToSchema)]
 pub struct RefreshRequest {
-    /// `apps` (default), `dirs`, `updates`, `all`.
+    /// `apps` (default), `dirs`, `updates`, `dev` (dev projects), `all` (everything).
     pub scope: Option<String>,
     /// Wait for completion (default false: returns immediately).
     pub wait: Option<bool>,
@@ -193,6 +193,7 @@ pub enum CreatePlanRequest {
     Cleanup(CleanupRequest),
     Uninstall(UninstallRequest),
     Update(UpdateRequest),
+    DevClean(crate::dev::DevCleanRequest),
 }
 
 fn env_meta(svc: &Service, store: Option<&Store>, cfg: &Config) -> Meta {
@@ -497,7 +498,7 @@ impl Service {
     /// Refresh the cache. The ONLY way to trigger a rescan. Incremental.
     pub fn refresh(&self, req: &RefreshRequest, caller: &Caller, internal: bool) -> ApiResult<Value> {
         let scope = ScanScope::parse(req.scope.as_deref().unwrap_or("apps"))
-            .ok_or_else(|| ApiError::bad("scope must be apps, dirs, updates or all"))?;
+            .ok_or_else(|| ApiError::bad("scope must be apps, dirs, updates, dev or all"))?;
         let wait = req.wait.unwrap_or(false);
         let full = req.full.unwrap_or(false);
         let cfg = self.cfg();
@@ -562,6 +563,7 @@ impl Service {
             CreatePlanRequest::Cleanup(r) => planner::create_cleanup(&ctx, r, &caller.actor),
             CreatePlanRequest::Uninstall(r) => planner::create_uninstall(&ctx, r, &caller.actor),
             CreatePlanRequest::Update(r) => planner::create_update(&ctx, r, &caller.actor),
+            CreatePlanRequest::DevClean(r) => crate::dev::create_plan(&self.env, &cfg, r, &caller.actor),
         };
         let params = serde_json::to_value(req).unwrap_or(Value::Null);
         match res {

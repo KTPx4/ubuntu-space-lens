@@ -45,6 +45,14 @@ pub struct Config {
     pub accent: String,
     /// Use a pre-blurred copy of the wallpaper as the GUI background.
     pub wallpaper_background: bool,
+    /// Dev tab: folders searched for projects (`~` or absolute, inside $HOME).
+    pub dev_roots: Vec<String>,
+    /// Dev tab: folder names (`archive`) or paths (`~/old`) that are not searched.
+    pub dev_exclude: Vec<String>,
+    /// Dev tab: how deep below a root projects are searched (1..12).
+    pub dev_max_depth: usize,
+    /// Daemon rescans dev projects this often (0 = only on request).
+    pub dev_refresh_hours: u64,
 }
 
 impl Default for Config {
@@ -69,6 +77,10 @@ impl Default for Config {
             appearance: "auto".into(),
             accent: String::new(),
             wallpaper_background: true,
+            dev_roots: vec!["~".into()],
+            dev_exclude: Vec::new(),
+            dev_max_depth: 6,
+            dev_refresh_hours: 24,
         }
     }
 }
@@ -107,6 +119,7 @@ impl Config {
         if self.protected.len() > 500 || self.protected.iter().any(|p| p.len() > 128 || p.is_empty()) {
             return Err("protected patterns: at most 500, each 1..128 chars".into());
         }
+        crate::dev::validate_config(self)?;
         Ok(())
     }
 }

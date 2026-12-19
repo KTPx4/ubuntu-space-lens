@@ -7,7 +7,16 @@ use anyhow::{Context, Result};
 use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 use std::collections::HashMap;
 
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
+
+/// v2: dev projects and their dependency/build folders (`dev.rs`).
+const SCHEMA_V2: &str = "
+CREATE TABLE IF NOT EXISTS dev_projects (id TEXT PRIMARY KEY, path TEXT NOT NULL, total_bytes INTEGER NOT NULL, json TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS dev_artifacts (
+    id TEXT PRIMARY KEY, project_id TEXT NOT NULL, path TEXT NOT NULL, bytes INTEGER NOT NULL, json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS dev_artifacts_project ON dev_artifacts(project_id);
+";
 
 const SCHEMA_V1: &str = "
 CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -89,6 +98,11 @@ impl Store {
         let v: i64 = self.conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if v < 1 {
             self.conn.execute_batch(SCHEMA_V1)?;
+        }
+        if v < 2 {
+            self.conn.execute_batch(SCHEMA_V2)?;
+        }
+        if v < SCHEMA_VERSION {
             self.conn.pragma_update(None, "user_version", SCHEMA_VERSION)?;
         }
         Ok(())
