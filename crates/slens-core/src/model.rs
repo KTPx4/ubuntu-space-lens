@@ -384,6 +384,10 @@ pub struct Plan {
     /// Human-readable list of effects that cannot be undone.
     pub irreversible: Vec<String>,
     pub warnings: Vec<String>,
+    /// Full uninstall only: everything related to the app with a selection flag
+    /// (`[]` for other plans). Derived output; the executor only follows `steps`.
+    #[serde(default)]
+    pub related_items: Vec<RelatedItem>,
     /// Number of extra packages pulled in (cascade + autoremove).
     pub cascade_count: usize,
     /// Cascade exceeds the configured limit; approval needs explicit strong confirmation.
@@ -396,6 +400,58 @@ pub struct Plan {
     #[serde(with = "ts")]
     #[schema(value_type = String, format = DateTime)]
     pub updated_at: i64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, ToSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum RelatedKind {
+    /// apt package only this app pulled in.
+    Dependency,
+    Config,
+    Data,
+    State,
+    Cache,
+    Dotdir,
+    FlatpakData,
+    SnapData,
+}
+
+impl RelatedKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            RelatedKind::Dependency => "dependency",
+            RelatedKind::Config => "config",
+            RelatedKind::Data => "data",
+            RelatedKind::State => "state",
+            RelatedKind::Cache => "cache",
+            RelatedKind::Dotdir => "dotdir",
+            RelatedKind::FlatpakData => "flatpak_data",
+            RelatedKind::SnapData => "snap_data",
+        }
+    }
+}
+
+/// One selectable extra of a full uninstall plan (see docs/API.md "Full uninstall").
+#[derive(Serialize, Deserialize, Clone, Debug, ToSchema)]
+pub struct RelatedItem {
+    /// `it_` + 12 hex; stable for the same kind and path/package.
+    pub id: String,
+    pub kind: RelatedKind,
+    pub app_id: String,
+    /// Short text to show (`~`-shortened path or package name). Untrusted text.
+    pub label: String,
+    pub path: Option<String>,
+    /// apt package name (`dependency` only).
+    pub package: Option<String>,
+    pub bytes: u64,
+    pub confidence: Confidence,
+    /// false for `dependency` and `cache`.
+    pub user_data: bool,
+    /// false = the checkbox must be disabled.
+    pub selectable: bool,
+    /// State in this plan.
+    pub selected: bool,
+    pub note: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, ToSchema, Default)]

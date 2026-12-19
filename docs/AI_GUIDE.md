@@ -96,7 +96,7 @@ Every response is `{ "meta": {…}, "data": … }`. `meta` always has `as_of`,
 | `check_updates` | `slens updates` | Cached update list | – |
 | `refresh` | `slens refresh --scope …` | The only way to rescan (incremental, rate limited) | `scope`: `apps`/`dirs`/`updates`/`all`, `wait` |
 | `create_cleanup_plan` | `slens plan create cleanup` | Free N bytes | `target_bytes`, `strategy`, `app_ids`, `reclaim_ids` |
-| `create_uninstall_plan` | `slens plan create uninstall` | Remove apps completely | `app_ids`, `purge_data`: `none`/`backup`/`delete` |
+| `create_uninstall_plan` | `slens plan create uninstall` | Remove apps completely | `app_ids`, `purge_data`: `none`/`backup`/`delete`, `full`, `select` (item ids). With `full: true` the plan lists `related_items` (dependencies only this app pulled in, data in `~/.config`, `~/.local/share`, `~/.cache`, `~/.var/app`); user data is off unless its id is in `select` |
 | `create_update_plan` | `slens plan create update` | Update apps | `app_ids` or `all` |
 | `get_plan` / `list_plans` | `slens plan show/list` | Plan status and results | `plan_id` |
 | `execute_plan` | `slens plan apply <id>` | Run an **approved** plan | `plan_id`, `dry_run` |

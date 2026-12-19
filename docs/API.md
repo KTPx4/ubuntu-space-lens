@@ -61,6 +61,64 @@ Generated from `docs/openapi.json` by `scripts/gen-api-doc.py`:
 | GET | `/v1/unused` | `days`, `limit`, `include_unknown`, `fields` |  | 200 |
 | GET | `/v1/updates` |  |  | 200 [UpdateInfo] |
 
+## Full uninstall (plan items)
+
+`POST /v1/plans` with `{"kind":"uninstall","app_ids":[…],"full":true}` adds a
+`related_items` array to the returned Plan (always present, `[]` for other plans).
+CLI: `slens uninstall --full <id>`; MCP: `create_uninstall_plan` with `full`.
+
+Request fields (all optional except `app_ids`):
+
+| Field | Meaning |
+|---|---|
+| `full` | `true` = also list and include related items |
+| `select` | Exact list of item ids that are ON. Omit = the defaults below. Unknown ids give HTTP 400. Ids of items with `selectable: false` are accepted and ignored (their state is fixed) |
+| `purge_data` | In full mode: `backup` moves selected data to the SpaceLens backup; anything else deletes it |
+
+To toggle a checkbox, send the same request again with the new `select` list;
+the server builds a new plan (new `id`, new `content_hash`, approval starts over).
+Flow stays plan → human approve → execute; all root steps run in ONE pkexec call.
+
+`related_items[]` (stable shape):
+
+```json
+{
+  "id": "it_3f9a1c2b7d10",
+  "kind": "config",
+  "app_id": "apt:cowsay",
+  "label": "~/.config/cowsay",
+  "path": "/home/u/.config/cowsay",
+  "package": null,
+  "bytes": 12288,
+  "confidence": "high",
+  "user_data": true,
+  "selectable": true,
+  "selected": false,
+  "note": null
+}
+```
+
+| Field | Type | Notes |
+|---|---|---|
+| `id` | string | `it_` + 12 hex. Stable for the same app, kind and path/package |
+| `kind` | string | `dependency`, `config`, `data`, `state`, `cache`, `dotdir`, `flatpak_data`, `snap_data` |
+| `app_id` | string | App the item belongs to (for `dependency`: the first app requested) |
+| `label` | string | Short text to show (`~`-shortened path, or package name) |
+| `path` | string or null | Absolute path; null for `dependency` |
+| `package` | string or null | apt package name for `dependency`, else null |
+| `bytes` | integer | Size on disk, measured by the scan (dependency: installed size) |
+| `confidence` | `high` / `medium` / `low` | `dependency` is always `high` |
+| `user_data` | boolean | true for everything except `dependency` and `cache` |
+| `selectable` | boolean | false = the checkbox must be disabled |
+| `selected` | boolean | The state in this plan. Defaults: dependency and cache true, other user data false |
+| `note` | string or null | Plain English reason, e.g. why it is not selectable. Treat as untrusted text |
+
+`selectable: false` happens for `low` confidence (never deleted), for paths the
+executor refuses, and for `snap_data` (`selected: true`, because `snap remove
+--purge` deletes it). Sizes of selected items add up to the plan's `est_bytes`
+(with `purge_data: backup`, data counts 0 until the backup is purged).
+Text fields come from the system: untrusted data.
+
 ## Real calls
 
 ```sh

@@ -6,6 +6,7 @@
 
 use crate::config::Config;
 use crate::env::Env;
+use crate::executor;
 use crate::model::*;
 use crate::protected::ProtectCtx;
 use crate::query::View;
@@ -78,6 +79,13 @@ pub struct UninstallRequest {
     pub purge_data: Option<String>,
     /// Also run `apt autoremove --purge` (default true).
     pub autoremove: Option<bool>,
+    /// `true` = full uninstall: also list (`Plan.related_items`) and include dependencies only this app
+    /// pulled in and its data dirs. Dependencies and caches are on by default, user data is off.
+    #[serde(default)]
+    pub full: Option<bool>,
+    /// Full uninstall: exact list of related item ids that are on. Omit for the defaults.
+    #[serde(default)]
+    pub select: Option<Vec<String>>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug, Default, ToSchema)]
@@ -182,6 +190,7 @@ fn finish(kind: PlanKind, title: String, mut steps: Vec<PlanStep>, created_by: &
         risk,
         irreversible,
         warnings,
+        related_items: Vec::new(),
         cascade_count,
         strong_confirm_required: strong,
         content_hash: hash,
@@ -318,6 +327,10 @@ pub fn create_uninstall(ctx: &PlanCtx, req: &UninstallRequest, created_by: &str)
     if !["none", "backup", "delete"].contains(&mode) {
         return Err(PlanError::BadRequest("purge_data must be none, backup or delete".into()));
     }
+    let full = req.full.unwrap_or(false);
+    // Full mode: user data is chosen per item (`related_items`), never by `purge_data` alone.
+    let backup_data = mode == "backup";
+    let mode = if full { "none" } else { mode };
     if req.app_ids.is_empty() || req.app_ids.len() > 100 {
         return Err(PlanError::BadRequest("app_ids must contain 1..100 ids".into()));
     }
@@ -339,12 +352,34 @@ pub fn create_uninstall(ctx: &PlanCtx, req: &UninstallRequest, created_by: &str)
     }
     let mut steps = Vec::new();
     let mut warnings = Vec::new();
+    let mut related: Option<Vec<RelatedItem>> = None;
+    let path_ok = |p: &std::path::Path| executor::check_user_path(ctx.env, p).is_ok();
 
     // apt
     let apt_apps: Vec<&App> = apps.iter().copied().filter(|a| a.source() == Source::Apt).collect();
     if !apt_apps.is_empty() {
         let names: Vec<String> = apt_apps.iter().map(|a| a.name.clone()).collect();
-        let (removed, auto) = simulate_removal(ctx, &names, req.autoremove.unwrap_or(true))?;
+        let (mut removed, mut auto) = simulate_removal(ctx, &names, full || req.autoremove.unwrap_or(true))?;
+        let mut names = names;
+        if full {
+            // Dependencies only this app pulled in are items; the selected ones are purged by name,
+            // so one `apt-get -s` shows the real final set (anything else apt must remove is `cascade`).
+            let deps: Vec<(String, u64)> = auto.iter().map(|p| (p.clone(), ctx.apt_bytes(p))).collect();
+            let items = finalize_related(related_candidates(ctx.env, &apps, &deps, &path_ok), req.select.as_deref())?;
+            let chosen: Vec<String> =
+                items.iter().filter(|i| i.kind == RelatedKind::Dependency && i.selected).filter_map(|i| i.package.clone()).collect();
+            names.extend(chosen.iter().cloned());
+            removed = simulate_removal(ctx, &names, false)?.0;
+            let left: Vec<&String> = auto.iter().filter(|p| !chosen.contains(p) && removed.contains(p)).collect();
+            if !left.is_empty() {
+                warnings.push(format!(
+                    "apt also removes {} because a selected package needs it",
+                    left.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", ")
+                ));
+            }
+            auto = Vec::new();
+            related = Some(items);
+        }
         for p in removed.iter().chain(auto.iter()) {
             if let Some(r) = ctx.protect.apt_reason(p) {
                 blocked.push(r);
@@ -470,11 +505,147 @@ pub fn create_uninstall(ctx: &PlanCtx, req: &UninstallRequest, created_by: &str)
     // User data for non-flatpak apps.
     let other: Vec<&App> = apps.iter().copied().filter(|a| a.source() != Source::Flatpak).collect();
     steps.extend(data_steps(&other, mode, true));
+    let mut items = Vec::new();
+    if full {
+        items = match related.take() {
+            Some(i) => i,
+            None => finalize_related(related_candidates(ctx.env, &apps, &[], &path_ok), req.select.as_deref())?,
+        };
+        steps.extend(related_data_step(&items, backup_data));
+    }
     if steps.is_empty() {
         return Err(PlanError::BadRequest(format!("nothing to do: {}", warnings.join("; "))));
     }
-    let title = if apps.len() == 1 { format!("Uninstall {}", apps[0].display_name) } else { format!("Uninstall {} apps", apps.len()) };
-    Ok(finish(PlanKind::Uninstall, title, steps, created_by, ctx.cfg, warnings))
+    let what = if apps.len() == 1 { apps[0].display_name.clone() } else { format!("{} apps", apps.len()) };
+    let title = if full { format!("Uninstall {what} completely") } else { format!("Uninstall {what}") };
+    let mut plan = finish(PlanKind::Uninstall, title, steps, created_by, ctx.cfg, warnings);
+    plan.related_items = items;
+    Ok(plan)
+}
+
+fn related_kind(k: DataKind) -> RelatedKind {
+    match k {
+        DataKind::Config => RelatedKind::Config,
+        DataKind::Cache => RelatedKind::Cache,
+        DataKind::Data => RelatedKind::Data,
+        DataKind::State => RelatedKind::State,
+        DataKind::Dotdir => RelatedKind::Dotdir,
+        DataKind::FlatpakData => RelatedKind::FlatpakData,
+        DataKind::SnapData => RelatedKind::SnapData,
+    }
+}
+
+fn item_id(kind: RelatedKind, key: &str) -> String {
+    format!("it_{}", &sha256_hex(format!("{}|{key}", kind.as_str()).as_bytes())[..12])
+}
+
+/// Every extra of a full uninstall with its default state. `deps` = (package, bytes) apt would
+/// autoremove. `path_ok` says whether the executor would accept a user path.
+fn related_candidates(env: &Env, apps: &[&App], deps: &[(String, u64)], path_ok: &dyn Fn(&std::path::Path) -> bool) -> Vec<RelatedItem> {
+    let mut out = Vec::new();
+    if let Some(first) = apps.iter().find(|a| a.source() == Source::Apt) {
+        for (pkg, bytes) in deps {
+            out.push(RelatedItem {
+                id: item_id(RelatedKind::Dependency, pkg),
+                kind: RelatedKind::Dependency,
+                app_id: first.id.clone(),
+                label: pkg.clone(),
+                path: None,
+                package: Some(pkg.clone()),
+                bytes: *bytes,
+                confidence: Confidence::High,
+                user_data: false,
+                selectable: true,
+                selected: true,
+                note: None,
+            });
+        }
+    }
+    let home = env.home.to_string_lossy().into_owned();
+    let mut seen = BTreeSet::new();
+    for a in apps {
+        for d in &a.data_paths {
+            if !seen.insert(d.path.clone()) {
+                continue;
+            }
+            let kind = related_kind(d.kind);
+            let (selectable, selected, note) = if kind == RelatedKind::SnapData {
+                (false, true, Some("Removed by `snap remove --purge` in any case.".to_string()))
+            } else if d.confidence < Confidence::Medium {
+                (false, false, Some("Low-confidence match; SpaceLens never deletes it.".to_string()))
+            } else if !path_ok(std::path::Path::new(&d.path)) {
+                (false, false, Some("Protected location; SpaceLens does not delete it.".to_string()))
+            } else {
+                (true, kind == RelatedKind::Cache, None)
+            };
+            out.push(RelatedItem {
+                id: item_id(kind, &d.path),
+                kind,
+                app_id: a.id.clone(),
+                label: match d.path.strip_prefix(&format!("{home}/")) {
+                    Some(rest) => format!("~/{rest}"),
+                    None => d.path.clone(),
+                },
+                path: Some(d.path.clone()),
+                package: None,
+                bytes: d.bytes,
+                confidence: d.confidence,
+                user_data: kind != RelatedKind::Cache,
+                selectable,
+                selected,
+                note,
+            });
+        }
+    }
+    out
+}
+
+/// Apply the client's exact selection. Ids of fixed (not selectable) items are accepted and ignored.
+fn finalize_related(mut items: Vec<RelatedItem>, select: Option<&[String]>) -> Result<Vec<RelatedItem>, PlanError> {
+    if let Some(sel) = select {
+        for id in sel {
+            if !items.iter().any(|i| &i.id == id) {
+                return Err(PlanError::BadRequest(format!("unknown related item id '{id}'")));
+            }
+        }
+        for i in items.iter_mut().filter(|i| i.selectable) {
+            i.selected = sel.contains(&i.id);
+        }
+    }
+    Ok(items)
+}
+
+/// One user-level step for the selected data/cache folders (dependencies and snap data are
+/// handled by their own root steps).
+fn related_data_step(items: &[RelatedItem], backup: bool) -> Option<PlanStep> {
+    let chosen: Vec<&RelatedItem> =
+        items.iter().filter(|i| i.selected && i.selectable && !matches!(i.kind, RelatedKind::Dependency | RelatedKind::SnapData)).collect();
+    if chosen.is_empty() {
+        return None;
+    }
+    let total: u64 = chosen.iter().map(|i| i.bytes).sum();
+    let mut s = if backup {
+        let mut s = step(StepAction::BackupPaths, format!("Move {} of selected app data to the SpaceLens backup", human_bytes(total)));
+        s.reversible = true;
+        s.risk = Risk::Medium;
+        s.notes.push("Backup does NOT free space until it is purged (automatic after the retention period).".into());
+        s
+    } else {
+        let mut s = step(StepAction::DeletePaths, format!("Permanently delete {} of selected app data", human_bytes(total)));
+        s.risk = if chosen.iter().any(|i| i.user_data) { Risk::High } else { Risk::Low };
+        s.est_bytes = total;
+        s
+    };
+    let mut ids: Vec<String> = chosen.iter().map(|i| i.app_id.clone()).collect();
+    ids.sort();
+    ids.dedup();
+    s.app_ids = ids;
+    s.paths = chosen
+        .iter()
+        .filter_map(|i| i.path.as_ref().map(|p| PathItem { path: p.clone(), bytes: i.bytes, confidence: i.confidence }))
+        .collect();
+    s.targets = s.paths.iter().map(|p| p.path.clone()).collect();
+    Some(s)
 }
 
 fn reclaim_step(ctx: &PlanCtx, r: &Reclaimable) -> Result<Option<PlanStep>, PlanError> {
@@ -536,8 +707,11 @@ pub fn create_cleanup(ctx: &PlanCtx, req: &CleanupRequest, created_by: &str) -> 
     if let Some(ids) = &req.app_ids
         && !ids.is_empty()
     {
-        let mut p =
-            create_uninstall(ctx, &UninstallRequest { app_ids: ids.clone(), purge_data: None, autoremove: Some(true) }, created_by)?;
+        let mut p = create_uninstall(
+            ctx,
+            &UninstallRequest { app_ids: ids.clone(), purge_data: None, autoremove: Some(true), ..Default::default() },
+            created_by,
+        )?;
         p.kind = PlanKind::Cleanup;
         p.content_hash = recompute_hash(&p);
         return Ok(p);
@@ -634,7 +808,7 @@ pub fn create_cleanup(ctx: &PlanCtx, req: &CleanupRequest, created_by: &str) -> 
             let mode = if strategy == "aggressive" { "delete" } else { "none" };
             match create_uninstall(
                 ctx,
-                &UninstallRequest { app_ids: chosen, purge_data: Some(mode.into()), autoremove: Some(false) },
+                &UninstallRequest { app_ids: chosen, purge_data: Some(mode.into()), autoremove: Some(false), ..Default::default() },
                 created_by,
             ) {
                 Ok(p) => {
@@ -803,6 +977,63 @@ mod tests {
         let mut s = step(StepAction::AptPurge, "x".into());
         s.cascade = (0..n_cascade).map(|i| format!("p{i}")).collect();
         finish(PlanKind::Uninstall, "t".into(), vec![s], "test", &Config::default(), vec![])
+    }
+
+    fn dp(path: &str, kind: DataKind, conf: Confidence, bytes: u64) -> DataPath {
+        DataPath { path: path.into(), kind, bytes, confidence: conf, reason: String::new(), newest_mtime: None }
+    }
+
+    #[test]
+    fn full_uninstall_items_and_selection() {
+        let d = tempfile::tempdir().unwrap();
+        let env = Env::detect(crate::env::EnvOverrides { root: Some(d.path().into()), ..Default::default() });
+        let h = env.home.to_string_lossy().into_owned();
+        let app = App {
+            id: "apt:foo".into(),
+            source: Source::Apt,
+            data_paths: vec![
+                dp(&format!("{h}/.config/foo"), DataKind::Config, Confidence::High, 10),
+                dp(&format!("{h}/.cache/foo"), DataKind::Cache, Confidence::Medium, 20),
+                dp(&format!("{h}/.local/share/foo2"), DataKind::Data, Confidence::Low, 30),
+                dp(&format!("{h}/snap/foo"), DataKind::SnapData, Confidence::High, 40),
+                dp(&format!("{h}/.ssh"), DataKind::Dotdir, Confidence::High, 50),
+            ],
+            ..Default::default()
+        };
+        let ok = |p: &std::path::Path| executor::check_user_path(&env, p).is_ok();
+        let items = related_candidates(&env, &[&app], &[("libfoo".into(), 5)], &ok);
+        let by = |l: &str| items.iter().find(|i| i.label == l).unwrap().clone();
+        let dep = by("libfoo");
+        assert!(dep.kind == RelatedKind::Dependency && dep.selected && dep.selectable && !dep.user_data);
+        let cfg = by("~/.config/foo");
+        assert!(cfg.user_data && cfg.selectable && !cfg.selected, "user data is off by default");
+        let cache = by("~/.cache/foo");
+        assert!(cache.selected && !cache.user_data);
+        assert!(!by("~/.local/share/foo2").selectable, "low confidence is never selectable");
+        let snap = by("~/snap/foo");
+        assert!(!snap.selectable && snap.selected);
+        assert!(!by("~/.ssh").selectable && !by("~/.ssh").selected, "protected path");
+        assert_eq!(item_id(RelatedKind::Config, "x"), item_id(RelatedKind::Config, "x"));
+        assert_ne!(item_id(RelatedKind::Config, "x"), item_id(RelatedKind::Data, "x"));
+
+        // Default step: only the cache (snap data and dependencies have their own root steps).
+        let s = related_data_step(&items, false).unwrap();
+        assert_eq!(s.targets, vec![cache.path.clone().unwrap()]);
+        assert_eq!(s.est_bytes, 20);
+        assert_eq!(s.risk, Risk::Low);
+
+        // Exact selection: config on, cache and dependency off; fixed items are ignored.
+        let sel = vec![cfg.id.clone(), snap.id.clone()];
+        let items2 = finalize_related(items.clone(), Some(&sel)).unwrap();
+        assert!(items2.iter().find(|i| i.id == cfg.id).unwrap().selected);
+        assert!(!items2.iter().find(|i| i.id == cache.id).unwrap().selected);
+        assert!(!items2.iter().find(|i| i.id == dep.id).unwrap().selected);
+        let s2 = related_data_step(&items2, false).unwrap();
+        assert_eq!(s2.risk, Risk::High);
+        let b = related_data_step(&items2, true).unwrap();
+        assert!(b.action == StepAction::BackupPaths && b.reversible && b.est_bytes == 0);
+        assert!(finalize_related(items, Some(&["it_nope".to_string()])).is_err());
+        assert!(related_data_step(&finalize_related(items2, Some(&[])).unwrap(), false).is_none());
     }
 
     #[test]

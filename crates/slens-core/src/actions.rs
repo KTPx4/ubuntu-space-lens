@@ -45,17 +45,178 @@ pub fn open_target(env: &Env, a: &App) -> Option<PathBuf> {
     })
 }
 
-/// `xdg-open` the app's folder (detached).
+/// Disk analysers also register for `inode/directory`; opening a folder in them is not what the user wants.
+const ANALYZERS: [&str; 6] = ["baobab", "filelight", "qdirstat", "gdmap", "k4dirstat", "disk-usage"];
+const FILE_MANAGERS: [&str; 6] = ["nautilus", "nemo", "dolphin", "thunar", "pcmanfm", "caja"];
+
+fn is_analyzer(desktop_id: &str) -> bool {
+    let l = desktop_id.to_lowercase();
+    ANALYZERS.iter().any(|a| l.contains(a))
+}
+
+/// `file://` URI with percent-encoding of everything outside the unreserved set and `/`.
+fn file_uri(p: &Path) -> String {
+    use std::os::unix::ffi::OsStrExt;
+    let mut s = String::from("file://");
+    for &b in p.as_os_str().as_bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/".contains(&b) {
+            s.push(b as char);
+        } else {
+            s.push_str(&format!("%{b:02X}"));
+        }
+    }
+    s
+}
+
+/// Split a desktop `Exec=` line into argv, replacing file field codes with `target`.
+/// Handles double quotes and backslash escapes; drops other field codes (`%i`, `%c`, ...).
+fn exec_argv(exec: &str, target: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    let (mut cur, mut quoted, mut have) = (String::new(), false, false);
+    let mut it = exec.chars().peekable();
+    while let Some(c) = it.next() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                have = true;
+            }
+            '\\' if quoted => {
+                if let Some(n) = it.next() {
+                    cur.push(n);
+                }
+            }
+            ' ' | '\t' if !quoted => {
+                if have {
+                    out.push(std::mem::take(&mut cur));
+                    have = false;
+                }
+            }
+            '%' => match it.next() {
+                Some('%') => {
+                    cur.push('%');
+                    have = true;
+                }
+                Some('f' | 'F' | 'u' | 'U') => {
+                    cur.push_str(target);
+                    have = true;
+                }
+                _ => {}
+            },
+            _ => {
+                cur.push(c);
+                have = true;
+            }
+        }
+    }
+    if have {
+        out.push(cur);
+    }
+    out
+}
+
+fn detached(cmd: &mut Command) -> std::io::Result<std::process::Child> {
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn()
+}
+
+/// Give a child the session bus even when started by the systemd user manager or a bare environment.
+fn session_bus(cmd: &mut Command) {
+    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none_or(|v| v.is_empty()) {
+        let rt = std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from).or_else(|| {
+            use std::os::unix::fs::MetadataExt;
+            std::fs::metadata("/proc/self").ok().map(|m| PathBuf::from(format!("/run/user/{}", m.uid())))
+        });
+        let Some(rt) = rt else { return };
+        let bus = rt.join("bus");
+        if bus.exists() {
+            cmd.env("DBUS_SESSION_BUS_ADDRESS", format!("unix:path={}", bus.display()));
+        }
+    }
+}
+
+/// Ask the running file manager (`org.freedesktop.FileManager1`) to show a folder, or to select a file.
+/// Works for any FileManager1 implementation and never involves `inode/directory` handlers.
+fn show_via_dbus(path: &Path, select: bool) -> bool {
+    let method = if select { "ShowItems" } else { "ShowFolders" };
+    let mut cmd = Command::new("gdbus");
+    session_bus(&mut cmd);
+    cmd.args([
+        "call",
+        "--session",
+        "--timeout",
+        "5",
+        "--dest",
+        "org.freedesktop.FileManager1",
+        "--object-path",
+        "/org/freedesktop/FileManager1",
+    ])
+    .arg("--method")
+    .arg(format!("org.freedesktop.FileManager1.{method}"))
+    .arg(format!("['{}']", file_uri(path)))
+    .arg("''");
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
+    cmd.status().map(|s| s.success()).unwrap_or(false)
+}
+
+fn desktop_file(env: &Env, id: &str) -> Option<PathBuf> {
+    let mut dirs = vec![env.home.join(".local/share/applications")];
+    dirs.extend(
+        std::env::var("XDG_DATA_DIRS")
+            .unwrap_or_else(|_| "/usr/local/share:/usr/share".into())
+            .split(':')
+            .filter(|d| !d.is_empty())
+            .map(|d| Path::new(d).join("applications")),
+    );
+    dirs.into_iter().map(|d| d.join(id)).find(|p| p.is_file())
+}
+
+/// Default handler of `inode/directory` (desktop id), if any.
+fn default_directory_handler() -> Option<String> {
+    let out = Command::new("xdg-mime").args(["query", "default", "inode/directory"]).stderr(Stdio::null()).output().ok()?;
+    let id = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    (out.status.success() && !id.is_empty()).then_some(id)
+}
+
+/// Open `dir` with the default file manager, never a disk analyser. Returns how it was opened.
+fn open_with_default_manager(env: &Env, dir: &Path) -> Result<String> {
+    let target = dir.to_string_lossy().into_owned();
+    if let Some(id) = default_directory_handler().filter(|id| !is_analyzer(id))
+        && let Some(argv) = desktop_file(env, &id)
+            .and_then(|f| std::fs::read_to_string(f).ok())
+            .and_then(|t| t.lines().find_map(|l| l.strip_prefix("Exec=").map(str::to_string)))
+            .map(|e| exec_argv(&e, &target))
+            .filter(|a| !a.is_empty())
+    {
+        let mut cmd = Command::new(&argv[0]);
+        cmd.args(&argv[1..]);
+        session_bus(&mut cmd);
+        if detached(&mut cmd).is_ok() {
+            return Ok(format!("default file manager {id}"));
+        }
+    }
+    for fm in FILE_MANAGERS {
+        let mut cmd = Command::new(fm);
+        cmd.arg(&target);
+        session_bus(&mut cmd);
+        if crate::planner::which(fm) && detached(&mut cmd).is_ok() {
+            return Ok(fm.to_string());
+        }
+    }
+    bail!("no file manager found (D-Bus org.freedesktop.FileManager1 is not available and no known file manager is installed)")
+}
+
+/// Show the app's folder in the file manager: D-Bus `FileManager1` first (`ShowItems` selects the
+/// app's own file, `ShowFolders` opens a folder), then the default file manager, never a disk analyser.
 pub fn open_folder(env: &Env, a: &App, dry_run: bool) -> Result<PathBuf> {
     let dir = open_target(env, a).context("no existing folder known for this app")?;
     if !dry_run {
-        Command::new("xdg-open")
-            .arg(&dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .context("run xdg-open")?;
+        let file = a.location.as_deref().map(PathBuf::from).filter(|p| p.is_file());
+        let shown = match &file {
+            Some(f) => show_via_dbus(f, true),
+            None => false,
+        };
+        if !shown && !show_via_dbus(&dir, false) {
+            open_with_default_manager(env, &dir)?;
+        }
     }
     Ok(dir)
 }
@@ -219,6 +380,22 @@ pub fn hide(env: &Env, a: &App, hidden: bool) -> Result<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn analyzers_are_never_file_managers() {
+        assert!(is_analyzer("org.gnome.baobab.desktop"));
+        assert!(is_analyzer("org.kde.filelight.desktop"));
+        assert!(!is_analyzer("org.gnome.Nautilus.desktop"));
+        assert!(!is_analyzer("org.gnome.Files.desktop"));
+    }
+
+    #[test]
+    fn uri_and_exec() {
+        assert_eq!(file_uri(Path::new("/home/u/My App/é'x")), "file:///home/u/My%20App/%C3%A9%27x");
+        assert_eq!(exec_argv("nautilus --new-window %U", "/a b"), vec!["nautilus", "--new-window", "/a b"]);
+        assert_eq!(exec_argv("\"/opt/My FM/fm\" %i %c %f 100%%", "/x"), vec!["/opt/My FM/fm", "/x", "100%"]);
+        assert_eq!(exec_argv("fm", "/x"), vec!["fm"]);
+    }
 
     #[test]
     fn menu_and_hide() {
