@@ -94,6 +94,36 @@ it. Each was the simplest safe option that met the requirement.
 - **D-22 Dry runs never call the root helper** (no password prompt): apt changes
   were already simulated when the plan was made.
 
+- **D-32 Full uninstall = the same plan plus `related_items`.** `UninstallRequest`
+  gets `full: true` and `select: [item id…]`. The planner lists everything that
+  belongs to the app and is not yet in the plan: dependencies only this app
+  pulled in (the `apt-get -s purge --auto-remove` result) and the app's data
+  dirs from the scan (`~/.config`, `~/.local/share`, `~/.local/state`,
+  `~/.cache`, `~/.var/app`, `~/snap`, home dot-dirs). Each is a `RelatedItem`
+  (shape in `docs/API.md` → "Full uninstall"). Defaults: dependencies and caches
+  ON (regenerable); config, data, state, dot-dirs and flatpak data OFF (user
+  data). Low-confidence matches are listed with `selectable: false` (the same
+  "never deleted automatically" rule as D-11). Snap data is `selectable: false,
+  selected: true`: `snap remove --purge` deletes it anyway. Item ids are stable
+  (`it_` + 12 hex of sha256(kind, key)), so a client toggles a checkbox by
+  sending the full wanted set again in `select`; the server rebuilds the plan.
+  Selection is part of the plan steps, so it is covered by `content_hash`;
+  `related_items` is derived output, never trusted by the executor. Selected
+  dependencies are purged by name in the same `apt_purge` step as the app (so one
+  `apt-get -s` simulates the real final set; unselected packages that apt would
+  still remove show up in `cascade`). Selected data goes in one user-level
+  `delete_paths` step (`backup_paths` when `purge_data` is `backup`), so there is
+  still ONE pkexec prompt for all root steps. Flatpak `--delete-data` is not used
+  in full mode; data is a normal item.
+- **D-33 `open_folder` asks the file manager over D-Bus first.** Order:
+  `org.freedesktop.FileManager1.ShowFolders` (then `ShowItems` for a file) via
+  `gdbus`; else the default handler of `inode/directory` from `xdg-mime`, unless
+  it is Baobab (Disk Usage Analyzer) or another disk analyser, in which case a
+  known file manager is tried (`nautilus`, `nemo`, `dolphin`, `thunar`, `pcmanfm`,
+  `caja`). `xdg-open` is no longer used. The D-Bus session address is taken from
+  `DBUS_SESSION_BUS_ADDRESS` or derived as `unix:path=$XDG_RUNTIME_DIR/bus`, so it
+  works from the systemd user daemon.
+
 ## Packaging
 
 - **D-23 Purge keeps per-user data** (Debian policy forbids maintainer scripts
