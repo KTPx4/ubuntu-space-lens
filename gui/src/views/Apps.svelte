@@ -3,6 +3,7 @@
   import { bytes, ago, date } from '../lib/format';
   import { benchReport } from '../lib/api';
   import VirtualList from '../components/VirtualList.svelte';
+  import { APP_TYPES, SORT_KEYS, appType, defaultDir, sortApps, type SortKey, type Dir } from '../lib/appsort';
 
   let q = $state('');
   let source = $state('');
@@ -10,7 +11,11 @@
   let minSize = $state(0);
   let unusedDays = $state(0);
   let appsOnly = $state(false);
-  let sort = $state('total');
+  let type = $state('');
+  let sort1 = $state<SortKey>('total');
+  let dir1 = $state<Dir>('desc');
+  let sort2 = $state<SortKey | ''>('');
+  let dir2 = $state<Dir>('asc');
   let listEl = $state<HTMLDivElement>();
 
   const tags = $derived([...new Set(ui.apps.flatMap((a: any) => a.tags ?? []))].sort());
@@ -32,6 +37,7 @@
     let v = source5k.filter((a: any) => {
       if (needle && !(`${a.id} ${a.display_name} ${a.name}`.toLowerCase().includes(needle))) return false;
       if (source && a.source !== source) return false;
+      if (type && appType(a) !== type) return false;
       if (tag && !(a.tags ?? []).includes(tag)) return false;
       if (minSize && a.total_bytes < minSize) return false;
       if (appsOnly && ((a.tags ?? []).includes('library') || a.kind === 'runtime' || a.kind === 'base' || (a.tags ?? []).includes('kernel'))) return false;
@@ -41,19 +47,7 @@
       }
       return true;
     });
-    const key: Record<string, (a: any) => number | string> = {
-      total: (a) => -a.total_bytes,
-      size: (a) => -(a.size_on_disk ?? 0),
-      data: (a) => -(a.user_data_size ?? 0),
-      name: (a) => String(a.display_name).toLowerCase(),
-      last_used: (a) => (a.last_used_at ? Date.parse(a.last_used_at) : 0),
-      installed: (a) => (a.installed_at ? -Date.parse(a.installed_at) : 0),
-    };
-    const k = key[sort] ?? key.total;
-    return v.sort((a, b) => {
-      const x = k(a), y = k(b);
-      return x < y ? -1 : x > y ? 1 : 0;
-    });
+    return sortApps(v, [{ key: sort1, dir: dir1 }, ...(sort2 ? [{ key: sort2, dir: dir2 }] : [])]);
   });
 
   const sizes = [0, 100 * 2 ** 20, 500 * 2 ** 20, 2 ** 30];
@@ -111,9 +105,21 @@
     <select bind:value={unusedDays}>
       {#each dayOpts as d}<option value={d}>{d ? t('apps.days', { n: d }) : t('apps.unused_for')}</option>{/each}
     </select>
-    <select bind:value={sort} aria-label={t('apps.sort')}>
-      {#each ['total', 'size', 'data', 'name', 'last_used', 'installed'] as s}<option value={s}>{t(`sort.${s}` as any)}</option>{/each}
+    <select bind:value={type} aria-label={t('apps.type')} data-testid="apps-type">
+      <option value="">{t('apps.any_type')}</option>
+      {#each APP_TYPES as ty}<option value={ty}>{t(`type.${ty}` as any)}</option>{/each}
     </select>
+    <span class="sortbox" data-testid="apps-sort">
+      <select bind:value={sort1} aria-label={t('apps.sort')} onchange={() => (dir1 = defaultDir(sort1))}>
+        {#each SORT_KEYS as s}<option value={s}>{t(`sort.${s}` as any)}</option>{/each}
+      </select>
+      <button class="btn small" onclick={() => (dir1 = dir1 === 'asc' ? 'desc' : 'asc')} aria-label={t('apps.dir')} title={t('apps.dir')}>{dir1 === 'asc' ? '↑' : '↓'}</button>
+      <select bind:value={sort2} aria-label={t('apps.then')} onchange={() => sort2 && (dir2 = defaultDir(sort2))}>
+        <option value="">{t('apps.then')}…</option>
+        {#each SORT_KEYS.filter((k) => k !== sort1) as s}<option value={s}>{t('apps.then')} {t(`sort.${s}` as any)}</option>{/each}
+      </select>
+      {#if sort2}<button class="btn small" onclick={() => (dir2 = dir2 === 'asc' ? 'desc' : 'asc')} aria-label={t('apps.dir')} title={t('apps.dir')}>{dir2 === 'asc' ? '↑' : '↓'}</button>{/if}
+    </span>
     <label class="chk"><input type="checkbox" bind:checked={appsOnly} /> {t('apps.apps_only')}</label>
     <span class="faint small">{t('apps.count', { n: filtered.length, total: source5k.length })}</span>
   </div>
@@ -158,6 +164,11 @@
     align-items: center;
     padding: 10px 12px;
     flex-wrap: wrap;
+  }
+  .sortbox {
+    display: flex;
+    gap: 4px;
+    align-items: center;
   }
   .chk {
     display: flex;

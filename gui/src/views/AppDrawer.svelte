@@ -11,9 +11,15 @@
   let err = $state<string | null>(null);
   let newTag = $state('');
   let modal = $state<'uninstall' | 'plan' | null>(null);
-  let purge = $state('none');
   let plan = $state<any>(null);
   let busy = $state(false);
+  let backup = $state(false);
+  const items = $derived<any[]>(plan?.kind === 'uninstall' ? (plan.related_items ?? []) : []);
+  const editable = $derived(plan?.status === 'pending' && !busy);
+  const selectedBytes = $derived(items.filter((i) => i.selected).reduce((n, i) => n + (i.bytes ?? 0), 0));
+  const wanted = (flip?: string) => items.filter((i) => (i.id === flip ? !i.selected : i.selected)).map((i) => i.id);
+  const toggle = (it: any) => makePlan('uninstall', wanted(it.id));
+  const rebuild = () => makePlan('uninstall', wanted());
 
   async function load(id: string) {
     app = null;
@@ -61,10 +67,16 @@
     }
   }
 
-  async function makePlan(kind: 'uninstall' | 'update') {
+  // Full uninstall (docs/API.md "Full uninstall"): every toggle sends the complete wanted
+  // `select` list again and the server returns a NEW plan (new id and hash, approval restarts).
+  async function makePlan(kind: 'uninstall' | 'update', select?: string[]) {
     busy = true;
     try {
-      plan = await post('/v1/plans', kind === 'uninstall' ? { kind, app_ids: [app.id], purge_data: purge } : { kind, app_ids: [app.id] });
+      const body =
+        kind === 'uninstall'
+          ? { kind, app_ids: [app.id], full: true, purge_data: backup ? 'backup' : 'delete', ...(select ? { select } : {}) }
+          : { kind, app_ids: [app.id] };
+      plan = await post('/v1/plans', body);
       modal = 'plan';
     } catch (e) {
       toast(errText(e), 'err');
@@ -105,7 +117,7 @@
 
       <div class="actions">
         {#if app.update_available}<button class="btn primary" disabled={busy} onclick={() => makePlan('update')}><Icon name="update" />{t('drawer.update', { v: app.new_version })}</button>{/if}
-        <button class="btn danger" disabled={busy || app.protected} onclick={() => (modal = 'uninstall')}><Icon name="trash" />{t('drawer.uninstall')}</button>
+        <button class="btn danger" disabled={busy || app.protected} onclick={() => makePlan('uninstall')}><Icon name="trash" />{t('drawer.uninstall')}</button>
         <button class="btn" disabled={busy} onclick={() => action('open', {}, undefined)}><Icon name="folder" />{t('drawer.open')}</button>
         <button class="btn" disabled={busy} onclick={() => action('shortcut', { action: 'add', target: 'dock' })}><Icon name="dock" />{t('drawer.add_dock')}</button>
         <button class="btn" disabled={busy} onclick={() => action('shortcut', { action: 'remove', target: 'dock' })}>{t('drawer.rm_dock')}</button>
@@ -143,19 +155,32 @@
   {#if modal && app}
     <div class="modal-wrap" transition:fade={{ duration: dur / 2 }}>
       <div class="glass overlay modal" transition:fly={{ y: 30, duration: dur, easing: backOut }}>
-        {#if modal === 'uninstall'}
-          <h2>{t('uninstall.title', { name: app.display_name })}</h2>
-          <fieldset>
-            <legend>{t('uninstall.data')}</legend>
-            <label><input type="radio" bind:group={purge} value="none" /> {t('uninstall.keep')}</label>
-            <label><input type="radio" bind:group={purge} value="backup" /> {t('uninstall.backup')}</label>
-            <label><input type="radio" bind:group={purge} value="delete" /> {t('uninstall.delete')}</label>
-          </fieldset>
-          <div class="mfoot">
-            <button class="btn" onclick={() => (modal = null)}>{t('common.cancel')}</button>
-            <button class="btn primary" disabled={busy} onclick={() => makePlan('uninstall')}>{t('uninstall.preview')}</button>
-          </div>
-        {:else if plan}
+        {#if plan}
+          {#if plan.kind === 'uninstall'}
+            <h2>{t('uninstall.title', { name: app.display_name })}</h2>
+            <section class="related" data-testid="related-items">
+              <h3>{t('uninstall.related')}</h3>
+              {#if !items.length}<p class="faint">{t('uninstall.none')}</p>{/if}
+              {#each items as it (it.id)}
+                <label class="item panel {it.selectable ? '' : 'off'}">
+                  <input type="checkbox" checked={it.selected} disabled={!it.selectable || !editable} onchange={() => toggle(it)} data-testid="item-{it.kind}" />
+                  <span class="mono ellipsis" title={it.path ?? it.package ?? ''}>{it.label}</span>
+                  <span class="num">{bytes(it.bytes)}</span>
+                  <span class="tg">
+                    <span class="chip">{t(`uninstall.kind.${it.kind}` as any)}</span>
+                    {#if it.user_data}<span class="chip warn">{t('uninstall.user_data')}</span>{/if}
+                    {#if it.confidence !== 'high'}<span class="chip">{it.confidence}</span>{/if}
+                  </span>
+                  {#if it.note}<span class="faint small why">{it.note}</span>{/if}
+                </label>
+              {/each}
+              <div class="rowsum">
+                <label><input type="checkbox" checked={backup} disabled={!editable} onchange={(e) => { backup = (e.target as HTMLInputElement).checked; rebuild(); }} /> {t('uninstall.backup')}</label>
+                <b>{t('uninstall.selected', { bytes: bytes(selectedBytes) })}</b>
+              </div>
+              <p class="faint small">{t('uninstall.user_data_off')}</p>
+            </section>
+          {/if}
           <PlanView {plan} onchange={(p) => { plan = p; if (p.status === 'done') loadApps(); }} />
           <div class="mfoot"><button class="btn" onclick={() => { modal = null; plan = null; }}>{t('common.close')}</button></div>
         {/if}
@@ -264,6 +289,37 @@
   .small {
     font-size: 11.5px;
   }
+  .related {
+    margin-bottom: 14px;
+  }
+  .item {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) 80px auto;
+    gap: 4px 10px;
+    align-items: center;
+    padding: 8px 10px;
+    margin-bottom: 6px;
+  }
+  .item.off {
+    opacity: 0.7;
+  }
+  .tg {
+    display: flex;
+    gap: 4px;
+  }
+  .rowsum {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    margin-top: 8px;
+    font-size: 13px;
+  }
+  .rowsum label {
+    display: flex;
+    gap: 6px;
+    align-items: center;
+  }
   .modal-wrap {
     position: fixed;
     inset: 0;
@@ -277,19 +333,6 @@
     max-height: 86vh;
     overflow-y: auto;
     padding: 24px;
-  }
-  fieldset {
-    border: 1px solid var(--glass-border);
-    border-radius: var(--radius-small);
-    display: flex;
-    flex-direction: column;
-    gap: 10px;
-    padding: 14px;
-  }
-  fieldset label {
-    display: flex;
-    gap: 8px;
-    align-items: center;
   }
   .mfoot {
     display: flex;

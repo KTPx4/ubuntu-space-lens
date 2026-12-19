@@ -11,6 +11,7 @@
   import Cleanup from './views/Cleanup.svelte';
   import Settings from './views/Settings.svelte';
   import AppDrawer from './views/AppDrawer.svelte';
+  import Titlebar from './components/Titlebar.svelte';
 
   const nav: { id: Route; icon: string }[] = [
     { id: 'overview', icon: 'overview' },
@@ -102,6 +103,8 @@
 <div class="backdrop {ui.wallpaper ? 'wall' : ''}" style={ui.wallpaper ? `background-image: url("${ui.wallpaper}")` : ''}></div>
 <div class="backdrop-tint"></div>
 <div class="noise"></div>
+
+<Titlebar />
 
 <div class="shell">
   <nav class="glass sidebar">

@@ -155,6 +155,35 @@ it. Each was the simplest safe option that met the requirement.
   benchmarks, screenshots and end-to-end tests; none of them can approve or run
   a plan.
 
+- **D-B1 Background mode reuses `wallpaper_background`.** The two modes
+  (Wallpaper, Theme) are the existing boolean in settings, shown as a radio pair.
+  No schema change in `crates/`. The switch is live: App.svelte already loads or
+  drops the wallpaper when the setting changes.
+- **D-B2 Apps type filter** maps the model to eight types: `runtime` and `base`
+  come from `kind`; `kernel`, `library`, `service`, `cli` from the static tags (in
+  that order); `kind == app` is `app`; anything else is `package`. Sort keys:
+  total, files, data (user data + cache), name, last used, installed, source;
+  one primary and one optional secondary key, each asc/desc. Unknown dates sort
+  last in both directions; the final tiebreak is the name. Done in the GUI
+  (`src/lib/appsort.ts`) because all apps are already loaded for filtering.
+- **D-B3 API prompt is generated, not written.** `src/lib/aiprompt.ts` cuts the
+  connect table, rules, workflow block, tool table and error table out of
+  `docs/AI_GUIDE.md` (imported with `?raw` at build time) and adds the REST URL and
+  a `<TOKEN>` placeholder. A test checks that every tool in the guide appears in
+  the prompt. The prompt never contains a real token. Export writes
+  `~/Downloads/spacelens-api-prompt.md` (Tauri command `export_prompt`, 256 KiB cap).
+- **D-B4 Custom title bar.** `decorations: false`, a Svelte title bar with
+  `data-tauri-drag-region` (Tauri's own drag script toggles maximize on double
+  click), minimize/maximize/close buttons, and 8 invisible edge handles that call
+  `startResizeDragging` so resizing works without the GTK frame. Colors come from
+  theme tokens. Capabilities added: minimize, toggle-maximize,
+  internal-toggle-maximize, is-maximized, close, start-dragging,
+  start-resize-dragging.
+- **D-B5 Full uninstall UI** follows D-32: the Uninstall button creates a plan
+  with `full: true`; each checkbox sends the whole `select` list again and the
+  drawer shows the new plan. User data is off by default because the server
+  defaults it off. One Approve and one Run, as for any plan.
+
 ## Extra commands beyond the spec
 
 `slens dirs`, `hide`, `token create|list|revoke`, `trash list|restore|purge`,

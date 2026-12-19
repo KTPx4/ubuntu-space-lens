@@ -3,6 +3,27 @@
   import { ui, t, toast, errText, allThemes, currentTheme, themeApply } from '../lib/state.svelte';
   import { validateTheme, exportTheme as themeJson, resolveTokens, type Theme } from '../lib/themes';
   import Icon from '../components/Icon.svelte';
+  import guide from '../../../docs/AI_GUIDE.md?raw';
+  import { buildApiPrompt, DEFAULT_REST_URL } from '../lib/aiprompt';
+  import { exportPrompt } from '../lib/api';
+
+  let restUrl = $state(DEFAULT_REST_URL);
+  const prompt = $derived(buildApiPrompt(guide, { restUrl, token: '' }));
+  async function copyPrompt() {
+    try {
+      await navigator.clipboard.writeText(prompt);
+      toast(t('settings.prompt_copied'));
+    } catch (e) {
+      toast(String(e), 'err');
+    }
+  }
+  async function savePrompt() {
+    try {
+      toast(t('settings.exported', { path: await exportPrompt(prompt) }));
+    } catch (e) {
+      toast(String(e), 'err');
+    }
+  }
 
   let s = $state<any>(structuredClone($state.snapshot(ui.settings)));
   let importErrors = $state<string[]>([]);
@@ -148,7 +169,11 @@
         </select>
       </label>
     </div>
-    <label class="chk"><input type="checkbox" bind:checked={s.wallpaper_background} onchange={() => save()} /> {t('settings.wallpaper')}</label>
+    <fieldset class="bgmode" data-testid="bg-mode">
+      <legend>{t('settings.bg')}</legend>
+      <label class="chk"><input type="radio" name="bg" checked={!!s.wallpaper_background} onchange={() => save({ wallpaper_background: true })} /> {t('settings.bg_wallpaper')}</label>
+      <label class="chk"><input type="radio" name="bg" checked={!s.wallpaper_background} onchange={() => save({ wallpaper_background: false })} /> {t('settings.bg_theme')}</label>
+    </fieldset>
     <p class="faint small">{t('settings.wallpaper_note')}</p>
     <div class="rowf">
       <input bind:this={fileInput} type="file" accept="application/json,.json" onchange={onFile} hidden />
@@ -185,9 +210,31 @@
     </div>
     {#if createdSecret}<p class="small">{t('settings.token_created')} <code class="mono">{createdSecret}</code></p>{/if}
   </section>
+
+  <section class="glass card" data-testid="api-prompt">
+    <h2>{t('settings.prompt')}</h2>
+    <p class="faint small">{t('settings.prompt_note')}</p>
+    <label class="rowf">{t('settings.prompt_url')} <input type="text" bind:value={restUrl} /></label>
+    <textarea class="mono promptbox" readonly rows="8" value={prompt}></textarea>
+    <div class="rowf">
+      <button class="btn" onclick={copyPrompt} data-testid="prompt-copy"><Icon name="copy" />{t('settings.prompt_copy')}</button>
+      <button class="btn" onclick={savePrompt} data-testid="prompt-export">{t('settings.prompt_export')}</button>
+    </div>
+    <p class="faint small">{t('settings.prompt_token')}</p>
+  </section>
 </div>
 
 <style>
+  .bgmode {
+    border: 1px solid var(--glass-border);
+    border-radius: var(--radius-small);
+    margin: 8px 0;
+  }
+  .promptbox {
+    width: 100%;
+    font-size: 11.5px;
+    resize: vertical;
+  }
   .st {
     display: grid;
     gap: 14px;
