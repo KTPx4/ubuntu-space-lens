@@ -172,11 +172,12 @@ pub fn unescape_unit(u: &str) -> String {
 /// that is dropped so every launch of the same thing lands in one group.
 pub fn unit_family(u: &str) -> &str {
     let stem = u.strip_suffix(".scope").or_else(|| u.strip_suffix(".service")).unwrap_or(u);
+    // A numeric id (pid) or a long hex id; short words such as `e2e` stay.
+    let instance =
+        |t: &str| (t.len() >= 2 && t.bytes().all(|c| c.is_ascii_digit())) || (t.len() >= 8 && t.bytes().all(|c| c.is_ascii_hexdigit()));
     if let Some((head, tail)) = stem.rsplit_once('-')
         && !head.is_empty()
-        && tail.len() >= 3
-        && tail.chars().any(|c| c.is_ascii_digit())
-        && tail.chars().all(|c| c.is_ascii_hexdigit())
+        && instance(tail)
     {
         return head;
     }
@@ -250,6 +251,8 @@ mod tests {
         assert_eq!(unit_family("org.gnome.Shell@x11.service"), "org.gnome.Shell@x11");
         assert_eq!(unit_family("getty@tty1.service"), "getty@tty1");
         assert_eq!(unit_family("dbus-broker.service"), "dbus-broker");
+        assert_eq!(unit_family("dummy-e2e.service"), "dummy-e2e");
+        assert_eq!(unit_family("app-e2e-sleeper-4242.scope"), "app-e2e-sleeper");
         assert_eq!(cgroup_path("0::/system.slice/cups.service\n"), "/system.slice/cups.service");
     }
 }
