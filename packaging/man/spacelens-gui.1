@@ -1,0 +1,27 @@
+.TH SPACELENS-GUI 1 "2026-12-19" "SpaceLens 0.1.0" "User Commands"
+.SH NAME
+spacelens-gui \- graphical SpaceLens: disk usage, apps and safe removal
+.SH SYNOPSIS
+.B spacelens-gui
+.RI [ --route=overview|apps|cleanup|settings ]
+.SH DESCRIPTION
+Shows installed apps (apt, Flatpak, Snap, AppImage, manual installs), how much
+space they and their data use, when they were last used, and lets you review,
+approve and run removal, update and cleanup plans \(em including plans created
+by AI assistants through
+.BR slens (1)
+\fBmcp\fR.
+.PP
+The window reads the SpaceLens cache through the user daemon
+(\fBslens.service\fR) or directly when the daemon is not running. It never
+opens network ports.
+.SH ENVIRONMENT
+.TP
+.B SPACELENS_ROUTE
+Screen to open first (same as \fB--route\fR).
+.TP
+.B WEBKIT_DISABLE_DMABUF_RENDERER=1
+Work around blank windows on some X11 GPU drivers.
+.SH SEE ALSO
+.BR slens (1),
+/usr/share/doc/spacelens/README.md

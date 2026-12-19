@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE policyconfig PUBLIC
+ "-//freedesktop//DTD PolicyKit Policy Configuration 1.0//EN"
+ "http://www.freedesktop.org/standards/PolicyKit/1/policyconfig.dtd">
+<policyconfig>
+  <vendor>SpaceLens</vendor>
+  <icon_name>spacelens</icon_name>
+  <action id="org.spacelens.helper">
+    <description>Run an approved SpaceLens plan (remove, update or clean packages)</description>
+    <description xml:lang="vi">Chạy kế hoạch SpaceLens đã duyệt (gỡ, cập nhật hoặc dọn gói)</description>
+    <message>Authentication is required to change installed software with SpaceLens</message>
+    <message xml:lang="vi">Cần xác thực để thay đổi phần mềm đã cài bằng SpaceLens</message>
+    <defaults>
+      <allow_any>auth_admin</allow_any>
+      <allow_inactive>auth_admin</allow_inactive>
+      <allow_active>auth_admin_keep</allow_active>
+    </defaults>
+    <annotate key="org.freedesktop.policykit.exec.path">/usr/libexec/slens-helper</annotate>
+  </action>
+</policyconfig>

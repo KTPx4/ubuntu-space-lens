@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=SpaceLens
+GenericName=Disk and App Manager
+GenericName[vi]=Quản lý ổ đĩa và ứng dụng
+Comment=See which apps use your disk and remove them safely
+Comment[vi]=Xem ứng dụng nào chiếm ổ đĩa và gỡ bỏ an toàn
+Exec=spacelens-gui
+Icon=spacelens
+Terminal=false
+Categories=System;Utility;
+Keywords=disk;space;storage;uninstall;cleanup;apps;packages;flatpak;snap;
+StartupWMClass=spacelens-gui
+StartupNotify=true

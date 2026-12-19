@@ -1,0 +1,18 @@
+[Unit]
+Description=SpaceLens cache daemon (apps, disk usage, last-used tracker)
+Documentation=man:slens(1) file:///usr/share/doc/spacelens/README.md
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/slens daemon
+Restart=on-failure
+RestartSec=5
+# Background work: lowest CPU/IO priority. Scans run in a child process.
+Nice=10
+IOSchedulingClass=idle
+MemoryHigh=300M
+MemoryMax=600M
+# No NoNewPrivileges=: approved plans start the root helper through pkexec.
+
+[Install]
+WantedBy=default.target

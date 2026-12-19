@@ -1,0 +1,9 @@
+# Extra protected apt/snap package name patterns for the SpaceLens root helper.
+# One pattern per line, `*` is a wildcard. The helper refuses any operation that
+# would remove a matching package (including through apt's dependency cascade).
+# Built-in protections (Essential packages, the running and newest kernel,
+# pop-desktop, ubuntu-desktop, systemd, grub*, xorg*, gdm3, apt, dpkg, libc6,
+# network-manager, ...) always apply and cannot be disabled here.
+#
+# Example:
+# nvidia-driver-*

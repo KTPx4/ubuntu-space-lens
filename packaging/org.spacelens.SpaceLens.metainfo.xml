@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>org.spacelens.SpaceLens</id>
+  <metadata_license>MIT</metadata_license>
+  <project_license>MIT</project_license>
+  <name>SpaceLens</name>
+  <summary>See which apps use your disk and remove them safely</summary>
+  <description>
+    <p>SpaceLens lists apt, Flatpak, Snap, AppImage and manually installed apps with their
+    real disk usage, user data and last use, finds reclaimable space, and removes apps
+    completely through reviewed plans. AI assistants can read the cached state instantly
+    through the slens MCP server.</p>
+  </description>
+  <launchable type="desktop-id">org.spacelens.SpaceLens.desktop</launchable>
+  <provides>
+    <binary>slens</binary>
+    <binary>spacelens-gui</binary>
+  </provides>
+  <releases>
+    <release version="0.1.0" date="2026-12-19"/>
+  </releases>
+</component>

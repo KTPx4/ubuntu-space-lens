@@ -1,0 +1,21 @@
+#!/bin/sh
+# SpaceLens postrm. Per-user data under $HOME is never touched by the package
+# (Debian policy); users remove it with `slens reset` before uninstalling.
+set -e
+
+case "$1" in
+    purge)
+        rm -f /var/log/slens-helper.log
+        rmdir /etc/slens 2>/dev/null || true
+        echo "SpaceLens: per-user data (~/.local/share/slens, ~/.config/slens, ~/.cache/slens) is kept." >&2
+        echo "SpaceLens: run 'slens reset --yes' as each user before purging to delete it." >&2
+        ;;
+    remove|upgrade|failed-upgrade|abort-install|abort-upgrade|disappear)
+        ;;
+    *)
+        echo "postrm called with unknown argument '$1'" >&2
+        exit 1
+        ;;
+esac
+
+exit 0

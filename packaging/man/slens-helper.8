@@ -1,0 +1,30 @@
+.TH SLENS-HELPER 8 "2026-12-19" "SpaceLens 0.1.0" "System Administration"
+.SH NAME
+slens-helper \- privileged helper for SpaceLens plans
+.SH SYNOPSIS
+.B pkexec /usr/libexec/slens-helper
+< request.json
+.SH DESCRIPTION
+The only part of SpaceLens that runs as root. It is started by
+.BR pkexec (1)
+under the polkit action \fBorg.spacelens.helper\fR when a user runs a plan that
+they approved. It reads one JSON request from standard input and accepts only
+whitelisted structured operations (apt remove/purge/autoremove/upgrade/update/
+clean, flatpak uninstall/update, snap remove/refresh, journal vacuum, old kernel
+purge). It never runs shell commands.
+.PP
+Before any apt change it re-checks the protected list itself and simulates the
+change with \fBapt-get -s\fR; the request is refused if a protected package
+(Essential packages, the running or newest kernel, pop-desktop, ubuntu-desktop,
+systemd, grub*, xorg*, gdm3, apt, dpkg, libc6, network-manager, ... and patterns
+in \fI/etc/slens/protected.list\fR) would be removed.
+.SH FILES
+.TP
+.I /etc/slens/protected.list
+Extra protected package patterns.
+.TP
+.I /var/log/slens-helper.log
+One line per operation with the calling uid.
+.SH SEE ALSO
+.BR slens (1),
+/usr/share/doc/spacelens/SAFETY.md

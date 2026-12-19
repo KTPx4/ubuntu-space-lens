@@ -236,6 +236,12 @@ enum Cmd {
     /// Build a fake system root for tests and demos (never touches the real system).
     #[command(hide = true)]
     DevFixture { dir: PathBuf },
+    /// Delete this user's SpaceLens data, config and cache (before uninstalling).
+    Reset {
+        /// Do it without asking.
+        #[arg(long)]
+        yes: bool,
+    },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -768,6 +774,41 @@ fn run(ctx: &Ctx, cmd: Cmd) -> Result<i32> {
         }
         Cmd::Manpage => {
             clap_mangen::Man::new(Cli::command()).render(&mut std::io::stdout())?;
+            Ok(0)
+        }
+        Cmd::Reset { yes } => {
+            let dirs = [ctx.env.data_dir.clone(), ctx.env.config_dir.clone(), ctx.env.cache_dir.clone()];
+            let existing: Vec<&PathBuf> = dirs.iter().filter(|d| d.exists()).collect();
+            if existing.is_empty() {
+                println!("nothing to remove");
+                return Ok(0);
+            }
+            for d in &existing {
+                println!("will delete {}", d.display());
+            }
+            if slens_core::client::daemon_alive(&ctx.env.socket) {
+                anyhow::bail!("the daemon is running; stop it first: systemctl --user disable --now slens.service");
+            }
+            if !yes {
+                use std::io::Write;
+                if !std::io::stdin().is_terminal() {
+                    anyhow::bail!("pass --yes to confirm");
+                }
+                print!("Type 'delete' to confirm: ");
+                std::io::stdout().flush()?;
+                let mut l = String::new();
+                std::io::stdin().read_line(&mut l)?;
+                if l.trim() != "delete" {
+                    anyhow::bail!("not confirmed");
+                }
+            }
+            for d in existing {
+                // Only our own directories (they all end in "slens" or are inside the data dir).
+                if d.file_name().is_some_and(|n| n == "slens" || n == "config") {
+                    std::fs::remove_dir_all(d)?;
+                }
+            }
+            println!("SpaceLens user data removed");
             Ok(0)
         }
         Cmd::DevFixture { dir } => {
