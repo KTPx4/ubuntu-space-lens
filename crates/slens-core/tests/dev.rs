@@ -63,10 +63,12 @@ fn dev_scan_plan_execute() {
     let env = Env::detect(EnvOverrides { root: Some(d.path().into()), ..Default::default() });
     let h = std::fs::canonicalize(&env.home).unwrap();
     write(&h.join("code/old/package.json"), 10);
+    write(&h.join("code/old/package-lock.json"), 10);
     write(&h.join("code/old/node_modules/lib/index.js"), 200_000);
     write(&h.join("code/old/dist/app.js"), 30_000);
     age(&h.join("code/old"), 3);
     write(&h.join("code/fresh/package.json"), 10);
+    write(&h.join("code/fresh/pnpm-lock.yaml"), 10);
     write(&h.join("code/fresh/node_modules/lib/index.js"), 50_000);
     write(&h.join("code/rs/Cargo.toml"), 10);
     write(&h.join("code/rs/target/debug/app"), 100_000);

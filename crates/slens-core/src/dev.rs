@@ -148,11 +148,24 @@ struct Markers {
     gomod: bool,
     pubspec: bool,
     cmake: bool,
+    /// A JavaScript lockfile (proof that `node_modules` was installed by a package manager here).
+    lock: bool,
 }
+
+/// Files that mark a packaged app (Electron/Chromium bundle, JetBrains IDE): its `node_modules`,
+/// `dist` or `bin` are the app itself, so nothing inside is ever walked.
+const APP_SENTINELS: [&str; 6] = ["chrome-sandbox", "resources.pak", "icudtl.dat", "app.asar", "node_modules.asar", "product-info.json"];
+const JS_LOCKS: [&str; 6] = ["package-lock.json", "npm-shrinkwrap.json", "yarn.lock", "pnpm-lock.yaml", "bun.lockb", "bun.lock"];
+/// Package-manager state inside `node_modules` (npm 7+, pnpm, yarn 1, yarn 2+).
+const NM_STATE: [&str; 4] = [".package-lock.json", ".modules.yaml", ".yarn-integrity", ".yarn-state.yml"];
 
 impl Markers {
     /// Record a file name; returns true if it is a marker.
     fn add(&mut self, n: &str) -> bool {
+        if JS_LOCKS.contains(&n) {
+            self.lock = true;
+            return false;
+        }
         match n {
             "package.json" => self.node = true,
             "angular.json" => self.angular = true,
@@ -247,6 +260,21 @@ fn classify(name: &str, m: &Markers) -> Option<Rule> {
         n if m.cmake && n.starts_with("cmake-build-") => r(Build, "cpp", Medium, "rebuild in the IDE"),
         _ => None,
     }
+}
+
+/// Confidence of a matched folder: `node_modules` without a lockfile or package-manager state
+/// (e.g. a copied or vendored app) drops to medium; a medium folder with `CACHEDIR.TAG` is high.
+fn confidence_of(rule: &Rule, name: &str, m: &Markers, path: &Path) -> (Confidence, &'static str) {
+    if name == "node_modules" && !m.lock && !NM_STATE.iter().any(|f| path.join(f).exists()) {
+        return (Confidence::Medium, " (no lockfile, medium confidence)");
+    }
+    if rule.confidence == Confidence::Medium {
+        if path.join("CACHEDIR.TAG").is_file() {
+            return (Confidence::High, " (CACHEDIR.TAG inside)");
+        }
+        return (Confidence::Medium, " (generic name, medium confidence)");
+    }
+    (rule.confidence, "")
 }
 
 const PYCACHE: &str = "__pycache__";
@@ -358,8 +386,8 @@ pub fn resolve_roots(env: &Env, cfg: &Config) -> Roots {
     Roots { home, roots: kept, skipped, exclude_names, exclude_paths }
 }
 
-/// Mount points (other filesystems are never walked or deleted into).
-fn mount_points() -> HashSet<PathBuf> {
+/// Mount points from `/proc/self/mounts` (bind mounts included).
+fn mount_points() -> Vec<PathBuf> {
     let text = std::fs::read_to_string("/proc/self/mounts").unwrap_or_default();
     text.lines()
         .filter_map(|l| l.split_whitespace().nth(1))
@@ -367,6 +395,56 @@ fn mount_points() -> HashSet<PathBuf> {
         .filter(|p| p != Path::new("/"))
         .collect()
 }
+
+/// Mount points below the roots that are another filesystem (different `st_dev` than their root).
+/// Bind mounts of the same filesystem (e.g. `~/Documents` bound from the same disk) are walked.
+fn foreign_mounts(roots: &[PathBuf]) -> HashSet<PathBuf> {
+    let dev = |p: &Path| std::fs::metadata(p).ok().map(|m| m.dev());
+    mount_points()
+        .into_iter()
+        .filter(|mp| match roots.iter().find(|r| mp.starts_with(r) && mp != *r) {
+            Some(r) => dev(mp).is_none() || dev(mp) != dev(r),
+            None => false,
+        })
+        .collect()
+}
+
+/// `git -C <repo>` with the caller's GIT_* overrides removed and no optional locks.
+fn git(repo: &Path) -> std::process::Command {
+    let mut c = std::process::Command::new("git");
+    c.arg("-C").arg(repo).args(["-c", "core.fsmonitor=false"]);
+    for v in ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE", "GIT_OBJECT_DIRECTORY", "GIT_COMMON_DIR"] {
+        c.env_remove(v);
+    }
+    c.env("GIT_OPTIONAL_LOCKS", "0").env("LC_ALL", "C");
+    c
+}
+
+/// Which of `rels` (relative to `repo`) are ignored by `.gitignore` & co.
+fn git_ignored(repo: &Path, rels: &[String]) -> Result<HashSet<String>> {
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut child = git(repo)
+        .args(["check-ignore", "--stdin", "-z"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .context("git is not available")?;
+    let mut stdin = child.stdin.take().context("git stdin")?;
+    let input: Vec<u8> = rels.iter().flat_map(|r| r.bytes().chain([0u8])).collect();
+    let writer = std::thread::spawn(move || stdin.write_all(&input));
+    let o = child.wait_with_output()?;
+    let _ = writer.join();
+    // Exit 1 = nothing ignored; anything else but 0 is an error.
+    if !matches!(o.status.code(), Some(0) | Some(1)) {
+        bail!("git check-ignore failed: {}", clean_text(String::from_utf8_lossy(&o.stderr).lines().next().unwrap_or(""), 200));
+    }
+    Ok(String::from_utf8_lossy(&o.stdout).split('\0').filter(|s| !s.is_empty()).map(str::to_string).collect())
+}
+
+const NO_GIT: &str = "not in a git repository, so a generic name cannot be told apart from source";
+const NOT_IGNORED: &str = "not ignored by .gitignore, so it may be source";
 
 /// Settings checks for the dev keys (called from `Config::validate`).
 pub fn validate_config(cfg: &Config) -> Result<(), String> {
@@ -397,6 +475,8 @@ struct Hit {
     path: PathBuf,
     name: String,
     rule: Rule,
+    confidence: Confidence,
+    note: &'static str,
 }
 
 #[derive(Default, Clone)]
@@ -433,8 +513,8 @@ fn walk(w: &Walk, dir: &Path, depth: usize, py: Option<&Path>) {
         let Some(name) = os.to_str() else { continue };
         if ft.is_dir() {
             subdirs.push((name.to_string(), e.path()));
-        } else if name == "pyvenv.cfg" || name == "CACHEDIR.TAG" {
-            return; // a virtualenv or a cache folder: nothing inside is a project
+        } else if name == "pyvenv.cfg" || name == "CACHEDIR.TAG" || APP_SENTINELS.contains(&name) {
+            return; // a virtualenv, a cache folder or a packaged app: nothing inside is a project
         } else if m.add(name) && marker_names.len() < 8 {
             marker_names.push(name.to_string());
         }
@@ -448,13 +528,15 @@ fn walk(w: &Walk, dir: &Path, depth: usize, py: Option<&Path>) {
     for (name, path) in subdirs {
         if is_project && let Some(rule) = classify(&name, &m) {
             if !rule.venv || path.join("pyvenv.cfg").is_file() {
-                push(&w.hits, Hit { project: dir.to_path_buf(), path, name, rule });
+                let (confidence, note) = confidence_of(&rule, &name, &m, &path);
+                push(&w.hits, Hit { project: dir.to_path_buf(), path, name, rule, confidence, note });
             }
             continue;
         }
         if name == PYCACHE {
             if let Some(p) = py_here {
-                push(&w.hits, Hit { project: p.to_path_buf(), path, name, rule: PYCACHE_RULE });
+                let h = Hit { project: p.to_path_buf(), path, name, rule: PYCACHE_RULE, confidence: Confidence::High, note: "" };
+                push(&w.hits, h);
             }
             continue;
         }
@@ -493,18 +575,9 @@ pub fn repo_root(dir: &Path) -> Option<PathBuf> {
 fn git_tracked(repo: &Path, rels: &[String]) -> Result<Vec<String>> {
     let mut out = Vec::new();
     for chunk in rels.chunks(400) {
-        let o = std::process::Command::new("git")
-            .arg("-C")
-            .arg(repo)
-            .args(["--literal-pathspecs", "-c", "core.fsmonitor=false", "ls-files", "-z", "--"])
+        let o = git(repo)
+            .args(["--literal-pathspecs", "ls-files", "-z", "--"])
             .args(chunk)
-            .env_remove("GIT_DIR")
-            .env_remove("GIT_WORK_TREE")
-            .env_remove("GIT_INDEX_FILE")
-            .env_remove("GIT_OBJECT_DIRECTORY")
-            .env_remove("GIT_COMMON_DIR")
-            .env("GIT_OPTIONAL_LOCKS", "0")
-            .env("LC_ALL", "C")
             .stdin(std::process::Stdio::null())
             .output()
             .context("git is not available")?;
@@ -625,7 +698,7 @@ pub fn scan(env: &Env, cfg: &Config) -> DevScan {
     let w = Walk {
         roots: &roots,
         max_depth: cfg.dev_max_depth.clamp(1, 12),
-        mounts: mount_points(),
+        mounts: foreign_mounts(&roots.roots),
         hits: Mutex::new(Vec::new()),
         projects: Mutex::new(HashMap::new()),
         dirs: AtomicU64::new(0),
@@ -638,23 +711,17 @@ pub fn scan(env: &Env, cfg: &Config) -> DevScan {
     // Measure every folder once (hardlinks counted once across the whole scan).
     let seen = InodeSet::default();
     let hits: Vec<(Hit, String)> = hits.into_iter().filter_map(|h| exact_str(&h.path).map(|s| (h, s))).collect();
-    let sized: Vec<(crate::util::DuStats, Option<u32>, bool)> = hits
-        .par_iter()
-        .map(|(h, _)| {
-            let md = std::fs::symlink_metadata(&h.path).ok();
-            let tag = h.rule.confidence == Confidence::Medium && h.path.join("CACHEDIR.TAG").is_file();
-            (du(&h.path, &seen), md.map(|m| m.uid()), tag)
-        })
-        .collect();
+    let sized: Vec<(crate::util::DuStats, Option<u32>)> =
+        hits.par_iter().map(|(h, _)| (du(&h.path, &seen), std::fs::symlink_metadata(&h.path).ok().map(|m| m.uid()))).collect();
 
     // Group into artifacts (one aggregate per project for __pycache__).
     let me = euid();
     let mut by_project: BTreeMap<PathBuf, Vec<DevArtifact>> = BTreeMap::new();
     let mut pyc: BTreeMap<PathBuf, DevArtifact> = BTreeMap::new();
-    for ((h, ps), (st, uid, tag)) in hits.iter().zip(sized) {
+    for ((h, ps), (st, uid)) in hits.iter().zip(sized) {
         let Some(proj) = exact_str(&h.project) else { continue };
         let pid = id_of("dp_", &proj);
-        let item = PathItem { path: ps.clone(), bytes: st.bytes, confidence: h.rule.confidence };
+        let item = PathItem { path: ps.clone(), bytes: st.bytes, confidence: h.confidence };
         let owner_ok = uid.is_none_or(|u| u == me);
         if h.name == PYCACHE {
             let a = pyc.entry(h.project.clone()).or_insert_with(|| {
@@ -692,26 +759,15 @@ pub fn scan(env: &Env, cfg: &Config) -> DevScan {
             }
             continue;
         }
-        let confidence = if tag { Confidence::High } else { h.rule.confidence };
-        let reason = format!(
-            "{} next to {}{}",
-            h.name,
-            stack_label(h.rule.stack),
-            if tag {
-                " (CACHEDIR.TAG inside)"
-            } else if confidence == Confidence::Medium {
-                " (generic name, medium confidence)"
-            } else {
-                ""
-            }
-        );
+        let confidence = h.confidence;
+        let reason = format!("{} next to {}{}", h.name, stack_label(h.rule.stack), h.note);
         by_project.entry(h.project.clone()).or_default().push(DevArtifact {
             id: id_of("da_", ps),
             project_id: pid,
             name: h.name.clone(),
             path: ps.clone(),
             path_count: 1,
-            paths: vec![PathItem { confidence, ..item }],
+            paths: vec![item],
             kind: h.rule.kind,
             stack: h.rule.stack.into(),
             bytes: st.bytes,
@@ -761,12 +817,22 @@ pub fn scan(env: &Env, cfg: &Config) -> DevScan {
         })
         .collect();
 
-    // Git: tracked files inside an artifact mean it is source, not output. One call per repository.
+    // Git: tracked files inside an artifact mean it is source, not output; a medium-confidence
+    // (generic) name also has to be ignored by .gitignore. One or two git calls per repository.
     let mut by_repo: BTreeMap<String, Vec<(usize, usize)>> = BTreeMap::new();
-    for (pi, p) in projects.iter().enumerate() {
-        if let Some(r) = &p.git_root {
-            for ai in 0..p.artifacts.len() {
-                by_repo.entry(r.clone()).or_default().push((pi, ai));
+    for (pi, p) in projects.iter_mut().enumerate() {
+        match &p.git_root {
+            Some(r) => {
+                for ai in 0..p.artifacts.len() {
+                    by_repo.entry(r.clone()).or_default().push((pi, ai));
+                }
+            }
+            None => {
+                for a in p.artifacts.iter_mut().filter(|a| a.confidence == Confidence::Medium && a.deletable) {
+                    a.deletable = false;
+                    a.blocked = Some("no_git".into());
+                    a.blocked_detail = Some(NO_GIT.into());
+                }
             }
         }
     }
@@ -783,10 +849,17 @@ pub fn scan(env: &Env, cfg: &Config) -> DevScan {
                 }
             }
             let tracked = git_tracked(Path::new(repo), &rels);
+            let medium: Vec<String> = list
+                .iter()
+                .map(|&(pi, ai)| &projects[pi].artifacts[ai])
+                .filter(|a| a.confidence == Confidence::Medium)
+                .map(|a| rel_of(&a.path))
+                .collect();
+            let ignored = if medium.is_empty() { Ok(HashSet::new()) } else { git_ignored(Path::new(repo), &medium) };
             list.iter()
                 .map(|&(pi, ai)| {
                     let a = &projects[pi].artifacts[ai];
-                    let v = match &tracked {
+                    let in_git = match &tracked {
                         Err(e) => Some(("git_error".to_string(), format!("{e:#}"))),
                         Ok(files) => a
                             .paths
@@ -795,6 +868,12 @@ pub fn scan(env: &Env, cfg: &Config) -> DevScan {
                             .find_map(|r| files.iter().find(|f| **f == r || f.starts_with(&format!("{r}/"))))
                             .map(|f| ("tracked".to_string(), format!("git tracks {f}"))),
                     };
+                    let v = in_git.or_else(|| match (&ignored, a.confidence) {
+                        (_, Confidence::High) => None,
+                        (Err(e), _) => Some(("git_error".to_string(), format!("{e:#}"))),
+                        (Ok(set), _) if set.contains(&rel_of(&a.path)) => None,
+                        (Ok(_), _) => Some(("not_ignored".to_string(), NOT_IGNORED.to_string())),
+                    });
                     (pi, ai, v)
                 })
                 .collect::<Vec<_>>()
@@ -1141,6 +1220,7 @@ fn check_artifact(roots: &Roots, project: &Path, path: &Path, procs: &[ProcDir])
     }
     let markers = Markers::of_dir(project);
     let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+    let mut medium = false;
     if name == PYCACHE {
         if !markers.python {
             bail!("the project has no Python project file");
@@ -1161,13 +1241,23 @@ fn check_artifact(roots: &Roots, project: &Path, path: &Path, procs: &[ProcDir])
         if rule.venv && !path.join("pyvenv.cfg").is_file() {
             bail!("no pyvenv.cfg inside (not a virtualenv)");
         }
+        medium = confidence_of(&rule, name, &markers, path).0 == Confidence::Medium;
     }
-    if let Some(repo) = repo_root(project) {
-        let rel = path.strip_prefix(&repo).map(|r| r.to_string_lossy().into_owned()).unwrap_or_default();
-        let tracked = git_tracked(&repo, &[rel]).context("cannot check git")?;
+    let repo = repo_root(project);
+    if let Some(repo) = &repo {
+        let rel = path.strip_prefix(repo).map(|r| r.to_string_lossy().into_owned()).unwrap_or_default();
+        let tracked = git_tracked(repo, std::slice::from_ref(&rel)).context("cannot check git")?;
         if let Some(f) = tracked.first() {
             bail!("git tracks files inside ({})", clean_text(f, 120));
         }
+        if medium && !git_ignored(repo, std::slice::from_ref(&rel)).context("cannot check git")?.contains(&rel) {
+            bail!(NOT_IGNORED);
+        }
+    } else if medium {
+        bail!(NO_GIT);
+    }
+    if let Some(mp) = mount_points().into_iter().find(|mp| mp.starts_with(path)) {
+        bail!("a mount point is inside ({})", mp.display());
     }
     if let Some(u) = users_of(procs, path, true).first() {
         bail!("process {} ({}) runs inside", u.pid, u.name);
@@ -1259,7 +1349,17 @@ mod tests {
     fn build_home(h: &Path) {
         let p = |r: &str| h.join(r);
         touch(&p("code/web/package.json"));
+        touch(&p("code/web/package-lock.json"));
         blob(&p("code/web/node_modules/a/index.js"), 50_000);
+        touch(&p("code/nolock/package.json"));
+        blob(&p("code/nolock/node_modules/a/index.js"), 1000);
+        touch(&p("code/pnpm/package.json"));
+        touch(&p("code/pnpm/node_modules/.modules.yaml"));
+        // A packaged Electron app: its node_modules is the app.
+        touch(&p("Downloads/Tool/chrome-sandbox"));
+        touch(&p("Downloads/Tool/resources/app/package.json"));
+        touch(&p("Downloads/Tool/resources/app/package-lock.json"));
+        blob(&p("Downloads/Tool/resources/app/node_modules/x/i.js"), 1000);
         blob(&p("code/web/dist/app.js"), 10_000);
         touch(&p("code/ng/package.json"));
         touch(&p("code/ng/angular.json"));
@@ -1355,6 +1455,8 @@ mod tests {
         };
         for (rel, conf) in [
             ("code/web/node_modules", Confidence::High),
+            ("code/nolock/node_modules", Confidence::Medium),
+            ("code/pnpm/node_modules", Confidence::High),
             ("code/web/dist", Confidence::Medium),
             ("code/ng/.angular", Confidence::High),
             ("code/nx/.next", Confidence::High),
@@ -1377,7 +1479,10 @@ mod tests {
         }
         let pyc = a("code/py/**/__pycache__");
         assert_eq!(pyc.path_count, 2, "aggregated per project");
+        assert_eq!(a("code/web/dist").blocked.as_deref(), Some("no_git"), "medium outside git is never deletable");
+        assert!(a("code/web/node_modules").deletable);
         for rel in [
+            "Downloads/Tool/resources/app/node_modules",
             "Music/target",
             "code/py/venv",
             "code/go/vendor",
@@ -1423,8 +1528,13 @@ mod tests {
         let env = env_at(d.path());
         let r = env.home.join("repo");
         touch(&r.join("package.json"));
+        touch(&r.join("package-lock.json"));
         blob(&r.join("dist/lib.js"), 100);
+        blob(&r.join("build/out.js"), 100);
         blob(&r.join("node_modules/x/i.js"), 100);
+        touch(&r.join("sub/package.json"));
+        blob(&r.join("sub/dist/new-source.js"), 100);
+        fs::write(r.join(".gitignore"), "/build/\n").unwrap();
         let git = |args: &[&str]| {
             std::process::Command::new("git")
                 .arg("-C")
@@ -1442,9 +1552,15 @@ mod tests {
         let dist = by_path(&s, &h, "repo/dist").unwrap();
         assert!(!dist.deletable && dist.blocked.as_deref() == Some("tracked"), "{dist:?}");
         assert!(by_path(&s, &h, "repo/node_modules").unwrap().deletable);
+        let build = by_path(&s, &h, "repo/build").unwrap();
+        assert!(build.deletable && build.confidence == Confidence::Medium, "ignored generic name: {build:?}");
+        let sub = by_path(&s, &h, "repo/sub/dist").unwrap();
+        assert_eq!(sub.blocked.as_deref(), Some("not_ignored"), "{sub:?}");
         let roots = resolve_roots(&env, &Config::default());
         let rc = fs::canonicalize(&r).unwrap();
-        assert!(check_artifact(&roots, &rc, &rc.join("dist"), &[]).is_err());
+        assert!(format!("{:#}", check_artifact(&roots, &rc, &rc.join("dist"), &[]).err().unwrap()).contains("git tracks"));
+        assert!(format!("{:#}", check_artifact(&roots, &rc.join("sub"), &rc.join("sub/dist"), &[]).err().unwrap()).contains("ignored"));
+        assert!(check_artifact(&roots, &rc, &rc.join("build"), &[]).is_ok());
         assert!(check_artifact(&roots, &rc, &rc.join("node_modules"), &[]).is_ok());
     }
 
@@ -1454,7 +1570,9 @@ mod tests {
         let env = env_at(d.path());
         let h = env.home.clone();
         touch(&h.join("w/app/package.json"));
+        touch(&h.join("w/app/yarn.lock"));
         blob(&h.join("w/app/node_modules/a/b.js"), 100);
+        blob(&h.join("w/app/dist/x.js"), 100);
         blob(&h.join("w/app/src/x.js"), 100);
         blob(&h.join("w/app/vendor/x"), 100);
         touch(&h.join("w/other/package.json"));
@@ -1470,6 +1588,7 @@ mod tests {
         let err = |proj: &Path, p: &Path| format!("{:#}", check_artifact(&roots, proj, p, &[]).err().expect("must be refused"));
         assert!(err(&app, &app.join("src")).contains("allow-listed"));
         assert!(err(&app, &app.join("vendor")).contains("allow-listed"));
+        assert!(err(&app, &app.join("dist")).contains("git repository"), "medium needs git proof");
         assert!(err(&app, &app).contains("inside the project"));
         assert!(err(&other, &other.join("node_modules")).contains("symlink"));
         assert!(err(&app, Path::new("/etc")).contains("home"));

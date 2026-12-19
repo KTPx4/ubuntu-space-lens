@@ -24,6 +24,7 @@ fn fixture() -> Fx {
     slens_core::testkit::build_fixture(&root).unwrap();
     let home = std::fs::canonicalize(root.join("home/user")).unwrap();
     write(&home.join("code/web/package.json"), 10);
+    write(&home.join("code/web/package-lock.json"), 10);
     write(&home.join("code/web/node_modules/a/index.js"), 120_000);
     write(&home.join("code/web/dist/app.js"), 20_000);
     write(&home.join("code/rs/Cargo.toml"), 10);
