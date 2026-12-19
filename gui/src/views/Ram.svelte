@@ -1,10 +1,11 @@
 <script lang="ts">
+  import { untrack } from 'svelte';
   import { fade, fly } from 'svelte/transition';
   import { backOut } from 'svelte/easing';
-  import { get, post, ready } from '../lib/api';
+  import { get, post, ready, benchReport } from '../lib/api';
   import { bytes } from '../lib/format';
   import { ui, t, toast, errText } from '../lib/state.svelte';
-  import { pressureClass, ramRows, type RamTab } from '../lib/ram';
+  import { cpuText, pressureClass, ramRows, ramSig, type RamTab } from '../lib/ram';
   import VirtualList from '../components/VirtualList.svelte';
   import PlanView from '../components/PlanView.svelte';
   import Icon from '../components/Icon.svelte';
@@ -20,16 +21,32 @@
   let lastReq = $state<any>(null);
   let busy = $state(false);
   let inflight = false;
+  let sig = '';
+  let tsig = '';
 
   const view = $derived(tab === 'groups' ? 'groups' : tab);
   async function poll(withList: boolean) {
     if (inflight || document.visibilityState !== 'visible') return;
     inflight = true;
     try {
-      const r = await get(`/v1/ram?view=${withList ? view : 'totals'}&limit=100`);
-      totals = r.data.totals;
-      if (withList) data = r.data;
-      err = null;
+      const v = view;
+      const r = await get(`/v1/ram?view=${withList ? v : 'totals'}&limit=100`);
+      // Assign only what changed on screen: an unchanged poll touches no DOM.
+      const tt = r.data.totals;
+      const ts = `${bytes(tt.used_bytes)}|${bytes(tt.available_bytes)}|${bytes(tt.cached_bytes)}|${bytes(tt.swap_used_bytes)}|${Math.round((tt.used_bytes / tt.total_bytes) * 100)}|${tt.pressure?.level}|${tt.pressure?.some_avg10?.toFixed(1)}`;
+      if (ts !== tsig) {
+        tsig = ts;
+        totals = tt;
+      }
+      // A list answer for a tab that is no longer shown is dropped.
+      if (withList && v === view) {
+        const ls = `${v}\n${ramSig(r.data, tab, bytes)}`;
+        if (ls !== sig) {
+          sig = ls;
+          data = r.data;
+        }
+      }
+      if (err) err = null;
     } catch (e) {
       err = errText(e);
     } finally {
@@ -39,8 +56,12 @@
 
   $effect(() => {
     void view; // re-run (and reload the list) when the tab changes
+    untrack(() => {
+      data = null;
+      sig = '';
+    });
     let n = 0;
-    poll(true).then(() => requestAnimationFrame(() => ready('ram').catch(() => {})));
+    untrack(() => poll(true)).then(() => requestAnimationFrame(() => ready('ram').catch(() => {})));
     const id = setInterval(() => poll(++n % 2 === 0), 1000);
     const vis = () => document.visibilityState === 'visible' && poll(true);
     document.addEventListener('visibilitychange', vis);
@@ -52,8 +73,8 @@
 
   const rows = $derived(ramRows(data, tab, q));
   const other = $derived(data?.[tab === 'groups' ? 'groups_other' : `${tab}_other`]);
-  const usedPct = $derived(totals?.total_bytes ? (totals.used_bytes / totals.total_bytes) * 100 : 0);
-  const swapPct = $derived(totals?.swap_total_bytes ? (totals.swap_used_bytes / totals.swap_total_bytes) * 100 : 0);
+  const usedPct = $derived(totals?.total_bytes ? Math.round((totals.used_bytes / totals.total_bytes) * 100) : 0);
+  const swapPct = $derived(totals?.swap_total_bytes ? Math.round((totals.swap_used_bytes / totals.swap_total_bytes) * 100) : 0);
   const level = $derived(totals?.pressure?.level ?? 'none');
 
   async function stop(req: any) {
@@ -76,6 +97,31 @@
     poll(true);
   }
   const dur = $derived(ui.reducedMotion ? 0 : 260);
+
+  // Benchmark hook (SPACELENS_BENCH=ram): frame gaps while the view polls, for 30 s.
+  $effect(() => {
+    if (ui.boot?.bench !== 'ram') return;
+    const frames: number[] = [];
+    let last = 0;
+    let start = 0;
+    let raf = 0;
+    const step = (ts: number) => {
+      if (!start) start = ts;
+      if (last) frames.push(ts - last);
+      last = ts;
+      if (ts - start < 30000) raf = requestAnimationFrame(step);
+      else {
+        const s = [...frames].sort((a, b) => a - b);
+        const p = (x: number) => +(s[Math.min(s.length - 1, Math.floor(s.length * x))] ?? 0).toFixed(2);
+        benchReport({ view: 'ram', frames: frames.length, p50_ms: p(0.5), p95_ms: p(0.95), max_ms: p(1), over_33ms: frames.filter((f) => f > 33.4).length, duration_ms: Math.round(ts - start) });
+      }
+    };
+    const t0 = setTimeout(() => (raf = requestAnimationFrame(step)), 2000);
+    return () => {
+      clearTimeout(t0);
+      cancelAnimationFrame(raf);
+    };
+  });
 </script>
 
 <div class="ram">
@@ -86,7 +132,7 @@
       <div class="meter" role="img" aria-label={t('ram.used_of', { used: bytes(totals?.used_bytes), total: bytes(totals?.total_bytes) })}>
         <span style="width:{usedPct}%"></span>
       </div>
-      <div class="muted small">{t('ram.used_of', { used: `${Math.round(usedPct)}%`, total: bytes(totals?.total_bytes) })}</div>
+      <div class="muted small">{t('ram.used_of', { used: `${usedPct}%`, total: bytes(totals?.total_bytes) })}</div>
     </section>
     <section class="glass card stat">
       <div class="l">{t('ram.available')}</div>
@@ -150,7 +196,7 @@
               <span class="ellipsis" title={r.sub}><b>{r.name}</b> <span class="faint mono">{r.sub}</span></span>
               {#if tab !== 'processes'}<span class="num">{r.count}</span>{:else}<span class="ellipsis faint small">{r.group}</span>{/if}
               <span class="num">{bytes(r.bytes)}</span>
-              {#if tab !== 'units'}<span class="num muted">{r.cpu === null || r.cpu === undefined ? '—' : `${r.cpu.toFixed(1)}%`}</span>{:else}<span><span class="chip">{t(`ram.manager.${r.manager}` as any)}</span></span>{/if}
+              {#if tab !== 'units'}<span class="num muted">{cpuText(r.cpu)}</span>{:else}<span><span class="chip">{t(`ram.manager.${r.manager}` as any)}</span></span>{/if}
               <span class="act">
                 {#if r.protected}
                   <span class="chip" title={r.reason ?? ''}><Icon name="shield" size={12} />{t('ram.protected')}</span>

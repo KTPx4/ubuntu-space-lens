@@ -255,8 +255,16 @@ struct Known {
 #[derive(Default)]
 struct Cache {
     procs: HashMap<u32, Known>,
+    /// Kernel threads (about half of all pids) and when they were last
+    /// checked; their `stat` is re-read only every [`KTHREAD_RECHECK`].
+    kthreads: HashMap<u32, Instant>,
     resolver: resolve::Resolver,
 }
+
+/// A pid seen as a kernel thread is not re-read for this long. A user process
+/// that reuses such a pid shows up at most this late (it is never stopped
+/// unseen: stop plans only target processes in the snapshot).
+const KTHREAD_RECHECK: Duration = Duration::from_secs(30);
 
 fn caches() -> &'static Mutex<HashMap<PathBuf, Cache>> {
     static C: OnceLock<Mutex<HashMap<PathBuf, Cache>>> = OnceLock::new();
@@ -389,24 +397,40 @@ pub(crate) fn snapshot(env: &Env) -> Snapshot {
     let mut procs = Vec::new();
     let mut kernel_threads = 0usize;
     let mut buf = String::with_capacity(512);
+    let mut path = String::with_capacity(64);
+    let base = p.proc.to_string_lossy().into_owned();
     let mut stats: Vec<(u32, Stat)> = Vec::new();
+    let instant = Instant::now();
+    let mut kseen: HashSet<u32> = HashSet::new();
     if let Ok(rd) = std::fs::read_dir(&p.proc) {
         for e in rd.flatten() {
             let Some(pid) = e.file_name().to_str().and_then(|s| s.parse::<u32>().ok()) else { continue };
-            let dir = p.proc.join(pid.to_string());
-            if !read_into(&dir.join("stat"), &mut buf) {
+            if cache.kthreads.get(&pid).is_some_and(|t| instant.duration_since(*t) < KTHREAD_RECHECK) {
+                kernel_threads += 1;
+                kseen.insert(pid);
+                continue;
+            }
+            path.clear();
+            path.push_str(&base);
+            path.push('/');
+            path.push_str(&pid.to_string());
+            path.push_str("/stat");
+            if !read_into(Path::new(&path), &mut buf) {
                 continue;
             }
             let Some(st) = procfs::parse_stat(&buf) else { continue };
             if st.is_kernel_thread(pid) {
                 kernel_threads += 1;
+                cache.kthreads.insert(pid, instant);
+                kseen.insert(pid);
                 continue;
             }
+            cache.kthreads.remove(&pid);
             seen.insert(pid);
             stats.push((pid, st));
         }
     }
-    let instant = Instant::now();
+    cache.kthreads.retain(|pid, _| kseen.contains(pid));
     for (pid, st) in stats {
         let fresh = cache.procs.get(&pid).is_none_or(|k| k.starttime != st.starttime);
         if fresh {

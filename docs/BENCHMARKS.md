@@ -151,6 +151,60 @@ rim/sheen pseudo-elements, and the Apps table is a flat glass surface. Note: the
 host measurements ran while the session was locked, so the compositor may have
 throttled frames; the numbers are an upper bound for the GUI's own cost.
 
+## RAM view
+
+Measured 2026-12-19 on this host (16 threads, 15.3 GiB RAM, kernel
+7.2.15-76070215-generic, about 250 user processes + 250 kernel threads, other
+agents' builds running). **Debug builds only** (`target/debug/slens`,
+`target/debug/spacelens-gui`): no release build was made for this round, so
+the CPU numbers are upper bounds. Scripts: `scripts/bench-ram.sh` (daemon,
+called by `scripts/bench.sh`) and `scripts/gui-bench-ram.sh` (GUI in Xvfb,
+software rendering, talking to a host daemon on a scratch socket).
+
+### Budget vs measured
+
+| Item | Budget | Measured (debug) | |
+|---|---|---|---|
+| One `sample()`, groups view | ≤ 10 ms, ≤ 64 KB JSON | p50 4.6 ms, p95 8.8 ms; 30.8 KB (`all` view: 80.9 KB) | ✅ |
+| Daemon CPU, GUI poll pattern (totals 1 s + list 2 s) | ≤ 0.5 % | 0.400 % of one core over 40 s | ✅ |
+| Daemon CPU, tab closed | unchanged | 0.025–0.050 % (no RAM code runs without a request) | ✅ |
+| Daemon RSS | < 25 MB, ≤ +2 MB | 18.0 MB before any RAM request, 19.9 MB after warm-up, 20.4 MB after 40 s of polling (+2.3 MB) | ⚠️ +0.3 MB over |
+| GUI CPU, RAM tab open | ≤ 2 % | 2.0–3.5 % (4 runs), one run 6.3 % under host load; Overview tab baseline 0.20 % | ❌ over in debug + Xvfb |
+| GUI frames, RAM tab open | none > 33 ms | 2,033 frames in 30 s, p50 16 ms, p95 17 ms, max 30 ms, 0 over 33 ms | ✅ |
+
+### Daemon (`scripts/bench-ram.sh`, real host `/proc`, warm per-pid cache)
+
+| view | JSON bytes | `sample_ms` |
+|---|---:|---:|
+| totals | 740 | 0.31 |
+| groups | 30,826 | 12.02 (single cold-ish call; p50 over 20 polls 4.56) |
+| processes | 29,952 | 12.13 |
+| units | 21,933 | 11.93 |
+| all | 80,925 | 11.46 |
+
+| Change | CPU per poll cycle | daemon CPU, poll pattern | groups `sample_ms` p50 / p95 |
+|---|---:|---:|---:|
+| first version | 11.5–15.5 ms | 0.600–0.825 % | 7.0–9.8 / 17.2–25.3 |
+| kernel threads re-read every 30 s only, reused path buffer | 7.0 ms (5 ms user, 3 ms kernel) | 0.400 % | 4.56 / 8.76 |
+
+Kernel threads are half of all pids; their `stat` was read on every poll for
+nothing.
+
+### GUI (`scripts/gui-bench-ram.sh`, Xvfb + llvmpipe, debug GUI)
+
+| Change | GUI CPU (spacelens-gui + WebKit) | frames > 33 ms in 30 s (max) |
+|---|---:|---:|
+| first version | 5.1–9.4 % | 15 (78 ms) |
+| A/B on the first version: totals only / list only / both | 3.8 % / 2.8 % / 6.9 % | – |
+| skip a poll whose visible text is unchanged, whole-percent meters | 2.5–3.6 % | 0 (26 ms) |
+| + CPU column in whole percent (final) | 2.0–3.5 % | 0 (30 ms) |
+
+Every DOM change costs one software-composited frame of the whole window here
+(~35–55 ms of WebKit CPU), so the fix was to make polls that change nothing on
+screen touch no DOM at all. The Rust side (`spacelens-gui`, debug) is
+0.5–0.6 % of the total; a release build and GPU compositing on a real session
+were not measured.
+
 ## Package
 
 | Item | Value |

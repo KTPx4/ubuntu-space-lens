@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ramRows, pressureClass } from '../src/lib/ram';
+import { ramRows, ramSig, cpuText, pressureClass } from '../src/lib/ram';
 import { en, vi } from '../src/lib/i18n';
 
 const sample = {
@@ -29,6 +29,18 @@ describe('ram view rows', () => {
     expect(ramRows(sample, 'processes', '42')).toHaveLength(1);
     expect(ramRows(sample, 'processes', 'nope')).toHaveLength(0);
     expect(ramRows(null, 'groups')).toEqual([]);
+  });
+
+  it('signature changes only when something on screen changes', () => {
+    const fmt = (n: number) => `${Math.round(n / 1e6)}M`;
+    const a = ramSig(sample, 'groups', fmt);
+    const b = structuredClone(sample);
+    b.groups[0].rss_bytes += 1000; // below display precision
+    b.groups[0].cpu_percent = 3.4; // still "3%"
+    expect(ramSig(b, 'groups', fmt)).toBe(a);
+    b.groups[0].rss_bytes += 5e6;
+    expect(ramSig(b, 'groups', fmt)).not.toBe(a);
+    expect([cpuText(null), cpuText(0.2), cpuText(3.6)]).toEqual(['—', '0%', '4%']);
   });
 
   it('colours pressure levels and has every label in both languages', () => {

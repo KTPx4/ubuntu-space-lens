@@ -69,3 +69,21 @@ export function ramRows(data: any, tab: RamTab, q = ''): RamRow[] {
 export function pressureClass(level: string): string {
   return level === 'high' ? 'bad' : level === 'medium' ? 'warn' : level === 'low' ? 'accent' : 'good';
 }
+
+/** CPU column text in whole percent (finer steps would repaint the list on every poll). */
+export function cpuText(c: number | null | undefined): string {
+  if (c === null || c === undefined) return '—';
+  return `${Math.round(c)}%`;
+}
+
+/**
+ * What the list shows, as one string. The view keeps the previous sample while
+ * this is unchanged, so a poll that changes nothing visible touches no DOM and
+ * paints no frame.
+ */
+export function ramSig(data: any, tab: RamTab, fmt: (n: number) => string): string {
+  if (!data) return '';
+  const o = data[tab === 'groups' ? 'groups_other' : `${tab}_other`];
+  const head = `${data.counts?.processes}|${data.counts?.groups}|${o ? `${o.count}|${fmt(o.bytes)}` : ''}|${(data.suggestions ?? []).map((s: any) => s.group).join(',')}`;
+  return [head, ...ramRows(data, tab).map((r) => `${r.key}|${r.name}|${fmt(r.bytes)}|${cpuText(r.cpu)}|${r.count ?? ''}|${r.protected}`)].join('\n');
+}
