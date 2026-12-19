@@ -76,6 +76,15 @@ plan's own files before and after, batches all root steps into **one** helper
 call (one password prompt), runs user steps in-process, and stores
 `freed_bytes_measured` and `freed_bytes_df`.
 
+## RAM view
+
+`slens_core::ram` is live and stateless (D-55..D-64): each `GET /v1/ram` reads
+`/proc/meminfo`, PSI and one `stat` per process, with `exe`/`cgroup`/app
+mapping cached per `(pid, starttime)` (resolver shared with the tracker), and
+units from the cgroup tree. Stop plans (`kind: stop`) go through the same
+approve/execute flow; user steps run in-process (`systemctl --user`, `flatpak
+kill`, pidfd signals), system services through `HelperOp::SystemdStop`.
+
 ## Freshness for AI clients
 
 Every response carries `meta.as_of`, `age_seconds`, `stale` and the reasons.

@@ -190,6 +190,80 @@ it. Each was the simplest safe option that met the requirement.
   (snap data, low confidence, protected) and the kinds to `en`/`vi` keys
   (`uninstall.note.*`, `uninstall.kind.*`).
 
+## Memory
+
+- **D-55 The RAM view is stateless.** `ram::sample()` behind `GET /v1/ram`
+  reads `/proc/meminfo`, `/proc/pressure/memory` and one `/proc/<pid>/stat` per
+  process on each call. Nothing is stored (no schema change) and nothing samples
+  in the background: with no caller, no RAM code runs. The response is never
+  stale (`meta.age_seconds` 0).
+- **D-56 Used memory is `MemTotal - MemAvailable`**, never a sum of RSS. Per
+  process and per group, `rss_bytes` is `/proc/<pid>/stat` field 24 × page size
+  and labelled approximate (shared pages count in every process). `smaps` /
+  PSS are never read in the poll loop. Pressure comes from PSI `some avg10`:
+  `none` < 0.5 %, `low` < 5 %, `medium` < 20 %, else `high`.
+- **D-57 New pids only.** `exe`, `cgroup`, `/proc/<pid>/status` (real uid) and
+  the app mapping are read once per `(pid, starttime)` and kept in an
+  in-process cache, with the protection decision. Kernel threads (half of all
+  pids here) are re-read only every 30 s. The resolver of the last-used tracker
+  moved to `slens_core::ram::resolve` and is shared (tracker behaviour
+  unchanged).
+- **D-58 Grouping.** A process belongs to the app of its user app scope's
+  oldest process (`app-*.scope`, so helpers of Chrome or Firefox join the app),
+  else to its own app (`exe_index`, as the tracker), else to its systemd unit
+  with the instance suffix dropped (`app-gnome-firefox-1234.scope` and
+  `kirocrew-rt-<16 hex>.scope` → one group; only all-digit or ≥ 8-hex
+  suffixes count), else to its process name. Lists return the top `limit`
+  (default 100, max 500) by memory and sum the rest in `*_other`.
+- **D-59 Units come from the cgroup tree**, not `systemctl`: `system.slice`
+  (2 levels), the caller's `session-*.scope` and `user@<uid>.service` (4
+  levels), with `memory.current` (includes page cache, said in a note). Other
+  users' managers are not listed. `systemctl` runs only when a plan executes.
+- **D-60 Stopping is a plan (`kind: stop`).** `POST /v1/ram/stop` (MCP
+  `create_stop_plan`, `slens ram stop`) creates it; a human approves as for any
+  plan; `execute_plan` runs it. Stop plans expire 5 minutes after creation
+  (pids go stale). Process targets are `pid:starttime:exe`; at execution the
+  process is looked up again: gone or a new start time → skipped and never
+  signalled, a different exe → refused. Signals go through a pidfd opened and
+  re-checked just before `pidfd_send_signal`. Execution does not trigger a disk
+  rescan.
+- **D-61 SIGTERM first, SIGKILL only as a second plan.** A stop sends SIGTERM
+  and waits up to 5 s; processes still running fail the step with their names.
+  `force: true` makes a new plan with a `kill_processes` (or
+  `kill_user_units`) step, shown in the GUI as "Force stop" only after a stop
+  failed. Groups whose processes all live in their own user units stop with
+  `systemctl --user stop <unit>`; Flatpak apps with `flatpak kill <id>`; other
+  groups by signal. Force is not offered for system services.
+- **D-62 System services need root through a narrow `HelperOp::SystemdStop`.**
+  Units must match `^[A-Za-z0-9][A-Za-z0-9@._:-]*\.service$` and are checked
+  against `PROTECTED_UNITS` in `protected.rs` plus `/etc/slens/protected.list`
+  inside the helper, which runs `/usr/bin/systemctl stop --no-ask-password --`
+  only. The executor re-checks the unit against the live cgroup tree first. All
+  root steps of a plan still share one pkexec prompt (D-18).
+- **D-63 What can never be stopped** (refused at plan time and at execution):
+  PID 1, kernel threads, processes of other users, SpaceLens itself and every
+  ancestor of it and of any protected process (so the terminal of a Kiro CLI or
+  the GUI's parents are safe), the session leader, `systemd --user`, the display
+  server and compositor, session managers, dbus, pipewire/wireplumber/pulse,
+  portals, polkit agents, keyrings, ssh/gpg agents, sshd, getty/login, the Kiro
+  gateway (`kirocrew*`, `kiro-cli*`, anything in a `kirocrew*` cgroup or under
+  `~/.kiro`), and processes in protected units (`systemd-*`, `dbus*`, `polkit*`,
+  `gdm*`, display managers, `NetworkManager*`, `user@*`, `session-*.scope`,
+  `getty@*`, `ssh*`, `udisks2`, `upower`, `accounts-daemon`, `slens*`, portal,
+  audio and GNOME shell/settings units). A process that only sits in a
+  protected unit's cgroup (a helper an app forked before moving to its own
+  scope) does not protect its parent. A process whose `exe` cannot be read is
+  not stoppable by signal (its identity cannot be checked).
+- **D-64 GUI polling and suggestions.** The RAM tab polls only while it is
+  mounted and `document.visibilityState` is `visible`: totals every second,
+  the list every two seconds, one request in flight at most. A poll whose
+  visible text is unchanged is dropped before it reaches Svelte state, meters
+  move in whole percent and CPU is shown in whole percent, because each DOM
+  change costs a full software-composited frame (`docs/BENCHMARKS.md` → RAM
+  view). The only "optimize" hint is real: a stoppable group with ≥ 300 MiB RSS
+  and no CPU use for ≥ 10 minutes of observation, offered as a normal stop plan.
+  There is no "RAM cleaner" and no cache dropping.
+
 ## Extra commands beyond the spec
 
 `slens dirs`, `hide`, `token create|list|revoke`, `trash list|restore|purge`,

@@ -100,6 +100,8 @@ Every response is `{ "meta": {…}, "data": … }`. `meta` always has `as_of`,
 | `create_update_plan` | `slens plan create update` | Update apps | `app_ids` or `all` |
 | `get_plan` / `list_plans` | `slens plan show/list` | Plan status and results | `plan_id` |
 | `execute_plan` | `slens plan apply <id>` | Run an **approved** plan | `plan_id`, `dry_run` |
+| `get_ram` | `slens ram [apps\|ps\|units\|totals]` | Live RAM: used (= total − available), swap, pressure, top apps/processes/services by memory (RSS is approximate) | `view`: `groups`/`processes`/`units`/`totals`/`all`, `limit`, `group` |
+| `create_stop_plan` | `slens ram stop --group/--pid/--unit` | Plan to stop apps, processes or services (SIGTERM; `force` = SIGKILL after a failed stop). Expires 5 min after creation; protected ones are refused | `groups`, `pids`, `units`, `force` |
 
 Resources: `slens://snapshot`, `slens://snapshot.json`, `slens://guide` (this
 file). Prompts: `free_up_space`, `find_unused_apps`, `explain_disk_usage`.
@@ -207,7 +209,7 @@ estimate. `user_data_size`/`cache_size` count only `high`/`medium` folders.
 | 400 | Bad argument (unknown sort, bad size) | Fix the input; the message lists valid values. |
 | 403 | Missing scope (`execute`, `approve`) | Tell the user. Do not try another route. |
 | 404 | Unknown app id / plan id | `search_apps` for the right id. Ids look like `apt:firefox`, `flatpak:org.gimp.GIMP`, `snap:core20`, `manual:opt-postman`. |
-| 409 | Plan not approved, changed after approval, expired (24 h) or failed | Ask the human to approve (again) or create a new plan. |
+| 409 | Plan not approved, changed after approval, expired (24 h; stop plans 5 min after creation) or failed | Ask the human to approve (again) or create a new plan. |
 | 422 | Refused: protected package or protected cascade | Explain `reasons`; do not look for a workaround. |
 | 503 | Cache empty and the first scan failed | `slens doctor`. |
 | `rate_limited: true` on `refresh` | Refreshed less than 60 s ago | Use the cache. |

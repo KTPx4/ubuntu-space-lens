@@ -74,7 +74,10 @@ test refuses `pop-desktop` and the running kernel.
 - Whitelisted operations only: `apt_remove`, `apt_purge`, `apt_autoremove`,
   `apt_upgrade`, `apt_update`, `apt_clean`, `clean_kernels`, `clean_journal`,
   `flatpak_uninstall`, `flatpak_uninstall_unused`, `flatpak_update`, `snap_remove`,
-  `snap_remove_revision`, `snap_refresh`. No shell, no free-form commands.
+  `snap_remove_revision`, `snap_refresh`, `systemd_stop`. No shell, no free-form commands.
+- `systemd_stop` takes `*.service` names only (`^[A-Za-z0-9][A-Za-z0-9@._:-]*\.service$`),
+  refuses `PROTECTED_UNITS` from `protected.rs` and `/etc/slens/protected.list`, and runs
+  `systemctl stop --no-ask-password -- <units>`.
 - Targets are validated (Debian package names, Flatpak refs, snap names); none
   may start with `-` (no option injection).
 - Programs are called by absolute path with a cleared environment
@@ -83,6 +86,19 @@ test refuses `pop-desktop` and the running kernel.
   package appears. `clean_kernels` refuses the running and newest kernel;
   `snap_remove_revision` refuses the current revision.
 - Each operation is logged to `/var/log/slens-helper.log` with `PKEXEC_UID`.
+
+## Stopping apps, processes and services (RAM view)
+
+- Only through a plan (`kind: stop`) a human approves; it expires 5 minutes after
+  creation. Processes are bound to `pid:starttime:exe` and re-checked at execution;
+  the signal goes through a pidfd, so a reused pid is never hit.
+- SIGTERM first; SIGKILL only in a second, explicit "force" plan.
+- Never stoppable: PID 1, kernel threads, other users' processes, SpaceLens and every
+  ancestor of it or of a protected process, the session leader, `systemd --user`,
+  display server, compositor, session, dbus, audio, portals, polkit agents, keyrings,
+  ssh/gpg agents, the Kiro gateway, and protected units (`protected::PROTECTED_UNITS`).
+  Full list: `docs/DECISIONS.md` D-63.
+- Test: `tests/ram-e2e.sh` (systemd container; dummy units and processes only).
 
 ## User data
 
