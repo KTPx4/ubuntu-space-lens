@@ -27,6 +27,8 @@ pub enum HelperOp {
     SnapRefresh { names: Vec<String> },
     CleanJournal { max_size_mb: u64 },
     CleanKernels { packages: Vec<String> },
+    /// `systemctl stop` of system services (`*.service` only, protected units refused).
+    SystemdStop { units: Vec<String> },
 }
 
 impl HelperOp {
@@ -46,6 +48,7 @@ impl HelperOp {
             HelperOp::SnapRefresh { .. } => "snap_refresh",
             HelperOp::CleanJournal { .. } => "clean_journal",
             HelperOp::CleanKernels { .. } => "clean_kernels",
+            HelperOp::SystemdStop { .. } => "systemd_stop",
         }
     }
 }
@@ -139,6 +142,13 @@ mod tests {
         assert!(s.contains("\"op\":\"apt_purge\""));
         let back: HelperRequest = serde_json::from_str(&s).unwrap();
         assert_eq!(back.ops, req.ops);
+    }
+
+    #[test]
+    fn systemd_stop_shape() {
+        let op = HelperOp::SystemdStop { units: vec!["cups.service".into()] };
+        assert_eq!(serde_json::to_string(&op).unwrap(), r#"{"op":"systemd_stop","units":["cups.service"]}"#);
+        assert_eq!(op.name(), "systemd_stop");
     }
 
     #[test]

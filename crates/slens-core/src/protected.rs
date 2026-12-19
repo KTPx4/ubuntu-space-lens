@@ -56,6 +56,147 @@ pub const BUILTIN_APT: &[&str] = &[
 /// Built-in protected snaps.
 pub const BUILTIN_SNAP: &[&str] = &["snapd"];
 
+/// systemd units (system and user managers) SpaceLens never stops.
+/// Matched against the raw unit name (systemd escaping kept, e.g. `\x2d`).
+pub const PROTECTED_UNITS: &[&str] = &[
+    "systemd-*",
+    "dbus*",
+    "polkit*",
+    "gdm*",
+    "cosmic-greeter*",
+    "display-manager*",
+    "lightdm*",
+    "sddm*",
+    "NetworkManager*",
+    "wpa_supplicant*",
+    "user@*",
+    "user-runtime-dir@*",
+    "session-*.scope",
+    "init.scope",
+    "getty@*",
+    "serial-getty@*",
+    "autovt@*",
+    "ssh*",
+    "udisks2*",
+    "upower*",
+    "accounts-daemon*",
+    "slens*",
+    "kirocrew*",
+    "pipewire*",
+    "wireplumber*",
+    "xdg-desktop-portal*",
+    "xdg-document-portal*",
+    "xdg-permission-store*",
+    "gnome-keyring*",
+    "gpg-agent*",
+    "org.gnome.Shell*",
+    "gnome-session*",
+    "org.gnome.SettingsDaemon.*",
+    "cosmic-session*",
+    "cosmic-comp*",
+    "at-spi*",
+];
+
+/// Process names (exe basename or `comm`) SpaceLens never signals: init, the
+/// display server and compositor, session, bus, audio, portals, keyring and
+/// polkit agents, ssh, SpaceLens itself and the Kiro gateway.
+pub const PROTECTED_PROCESSES: &[&str] = &[
+    "systemd",
+    "systemd-*",
+    "init",
+    "(sd-pam)",
+    "Xorg",
+    "Xwayland",
+    "X",
+    "gnome-shell",
+    "gnome-session*",
+    "gdm*",
+    "mutter*",
+    "kwin*",
+    "plasmashell",
+    "ksmserver",
+    "sway",
+    "Hyprland",
+    "weston",
+    "cosmic-comp",
+    "cosmic-session",
+    "cosmic-greeter*",
+    "cosmic-osd",
+    "lightdm*",
+    "sddm*",
+    "dbus-daemon",
+    "dbus-broker*",
+    "dbus-launch",
+    "pipewire*",
+    "wireplumber",
+    "pulseaudio",
+    "xdg-desktop-portal*",
+    "xdg-document-portal",
+    "xdg-permission-store",
+    "*polkit*",
+    "gnome-keyring*",
+    "ssh-agent",
+    "sshd*",
+    "gpg-agent",
+    "login",
+    "agetty",
+    "at-spi*",
+    "kirocrew*",
+    "kiro-cli*",
+    "slens",
+    "slens-helper",
+    "spacelens-gui",
+];
+
+/// Length of a kernel `comm` that was cut (TASK_COMM_LEN - 1).
+const COMM_MAX: usize = 15;
+
+/// Why a process name is protected. `exe_base` is the executable's file name
+/// (may be empty when unreadable), `comm` the kernel's short name.
+pub fn process_reason(exe_base: &str, comm: &str) -> Option<String> {
+    for pat in PROTECTED_PROCESSES {
+        if !exe_base.is_empty() && glob_match(pat, exe_base) {
+            return Some(format!("{exe_base} is a protected system or session process ('{pat}')"));
+        }
+        // A cut comm can only be compared with the pattern cut the same way.
+        let cut: String = pat.chars().take(COMM_MAX).collect();
+        let pat_c = if comm.len() == COMM_MAX && !cut.ends_with('*') { format!("{cut}*") } else { cut };
+        if !comm.is_empty() && (glob_match(pat, comm) || (comm.len() == COMM_MAX && glob_match(&pat_c, comm))) {
+            return Some(format!("{comm} is a protected system or session process ('{pat}')"));
+        }
+    }
+    None
+}
+
+/// Why a unit is protected (built-in list plus extra patterns, e.g. from
+/// `/etc/slens/protected.list`), or `None`.
+pub fn unit_reason(unit: &str, extra: &[String]) -> Option<String> {
+    PROTECTED_UNITS
+        .iter()
+        .copied()
+        .chain(extra.iter().map(String::as_str))
+        .find(|p| glob_match(p, unit))
+        .map(|p| format!("unit {unit} matches protected pattern '{p}'"))
+}
+
+fn unit_chars_ok(u: &str, extra: &[char]) -> bool {
+    !u.is_empty()
+        && u.len() <= 255
+        && u.chars().next().is_some_and(|c| c.is_ascii_alphanumeric())
+        && u.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '@' | '.' | '_' | ':' | '-') || extra.contains(&c))
+}
+
+/// A system service the root helper may stop: `^[A-Za-z0-9@._:-]+\.service$`.
+pub fn is_valid_system_unit(u: &str) -> bool {
+    unit_chars_ok(u, &[]) && u.ends_with(".service") && u.len() > ".service".len()
+}
+
+/// A user unit SpaceLens may stop with `systemctl --user`: a `.service` or
+/// `.scope`, systemd escapes (`\x2d`) allowed. Never a slice or target.
+pub fn is_valid_user_unit(u: &str) -> bool {
+    unit_chars_ok(u, &['\\']) && (u.ends_with(".service") || u.ends_with(".scope")) && !u.contains("..")
+}
+
 /// Simple glob: `*` matches any run of characters. No other metacharacters.
 pub fn glob_match(pattern: &str, s: &str) -> bool {
     let parts: Vec<&str> = pattern.split('*').collect();
@@ -229,6 +370,43 @@ mod tests {
         assert!(c.apt_reason("cowsay").is_none());
         assert!(c.snap_reason("snapd").is_some());
         assert!(c.snap_reason("firefox").is_none());
+    }
+
+    #[test]
+    fn protects_session_processes_and_units() {
+        assert!(process_reason("gnome-shell", "gnome-shell").is_some());
+        assert!(process_reason("", "gnome-session-b").is_some());
+        assert!(process_reason("xdg-desktop-portal-gtk", "xdg-desktop-por").is_some());
+        assert!(process_reason("", "xdg-desktop-por").is_some());
+        assert!(process_reason("polkit-gnome-authentication-agent-1", "polkit-gnome-au").is_some());
+        assert!(process_reason("python3.12", "kirocrew").is_some());
+        assert!(process_reason("kiro-cli-chat", "kiro-cli-chat").is_some());
+        assert!(process_reason("spacelens-gui", "spacelens-gui").is_some());
+        assert!(process_reason("chrome", "chrome").is_none());
+        assert!(process_reason("sleep", "sleep").is_none());
+        assert!(process_reason("", "xorg-something").is_none());
+        for u in ["dbus.service", "systemd-journald.service", "user@1000.service", "session-2.scope", "slens.service", "sshd.service"] {
+            assert!(unit_reason(u, &[]).is_some(), "{u}");
+        }
+        assert!(unit_reason("cups.service", &[]).is_none());
+        assert!(unit_reason("cups.service", &["cups*".into()]).is_some());
+    }
+
+    #[test]
+    fn unit_names() {
+        assert!(is_valid_system_unit("cups.service"));
+        assert!(is_valid_system_unit("getty@tty1.service"));
+        assert!(!is_valid_system_unit("cups.scope"));
+        assert!(!is_valid_system_unit("-x.service"));
+        assert!(!is_valid_system_unit(".service"));
+        assert!(!is_valid_system_unit("a b.service"));
+        assert!(!is_valid_system_unit("app-gnome-google\\x2dchrome-1.service"));
+        assert!(is_valid_user_unit("app-gnome-google\\x2dchrome-219199.scope"));
+        assert!(is_valid_user_unit("ibus-bamboo.service"));
+        assert!(!is_valid_user_unit("app.slice"));
+        assert!(!is_valid_user_unit("default.target"));
+        assert!(!is_valid_user_unit("--all.service"));
+        assert!(!is_valid_user_unit("a;b.service"));
     }
 
     #[test]
