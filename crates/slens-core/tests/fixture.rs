@@ -136,3 +136,60 @@ fn protected_plans_are_refused() {
     assert!(ctx.protect.apt_reason("linux-image-6.8.0-31-generic").is_some(), "newest kernel kept");
     assert!(ctx.protect.apt_reason("linux-image-6.2.0-1-generic").is_none());
 }
+
+#[test]
+fn full_uninstall_plan_items() {
+    use slens_core::model::{RelatedKind, StepAction};
+    let d = tempfile::tempdir().unwrap();
+    build_fixture(d.path()).unwrap();
+    let env = env_for(d.path());
+    let cfg = Config { user_cache_min_mb: 1, ..Default::default() };
+    scan::run(&env, &cfg, &ScanOptions { scope: Scope::All, full: false, progress: &quiet }).unwrap();
+    let store = Store::open_ro(&env).unwrap().unwrap();
+    let view = query::load_view(&store, &cfg).unwrap();
+    let (mut protect, arch) = planner::protect_ctx(&env, &cfg);
+    protect.running_kernel = "6.5.0-10-generic".into();
+    let ctx = PlanCtx { env: &env, cfg: &cfg, view: &view, reclaim: &[], updates: &[], protect, native_arch: arch };
+    let req = |ids: &[&str], select: Option<Vec<String>>| UninstallRequest {
+        app_ids: ids.iter().map(|s| s.to_string()).collect(),
+        full: Some(true),
+        select,
+        ..Default::default()
+    };
+
+    // A dependency only cowsay pulled in is an item, selected by default, purged by name.
+    let p = planner::create_uninstall(&ctx, &req(&["apt:cowsay"], None), "test").unwrap();
+    let dep = p.related_items.iter().find(|i| i.package.as_deref() == Some("libcow1")).expect("libcow1 item");
+    assert!(dep.kind == RelatedKind::Dependency && dep.selected && dep.selectable);
+    assert!(p.steps.iter().all(|s| s.action != StepAction::AptAutoremove));
+    let purge = p.steps.iter().find(|s| s.action == StepAction::AptPurge).unwrap();
+    assert!(purge.targets.contains(&"cowsay".to_string()) && purge.targets.contains(&"libcow1".to_string()));
+    // Deselecting it keeps the package.
+    let p2 = planner::create_uninstall(&ctx, &req(&["apt:cowsay"], Some(vec![])), "test").unwrap();
+    assert!(!p2.steps.iter().any(|s| s.targets.contains(&"libcow1".to_string())));
+    assert_ne!(p.content_hash, p2.content_hash, "selection is covered by the approval hash");
+
+    // User data: config off, cache on by default; selecting the config adds it to the delete step.
+    let p = planner::create_uninstall(&ctx, &req(&["apt:bigeditor"], None), "test").unwrap();
+    let cfg_item = p.related_items.iter().find(|i| i.kind == RelatedKind::Config).expect("config item");
+    let cache_item = p.related_items.iter().find(|i| i.kind == RelatedKind::Cache).expect("cache item");
+    assert!(cfg_item.user_data && !cfg_item.selected && cfg_item.selectable);
+    assert!(cache_item.selected && !cache_item.user_data);
+    let del = p.steps.iter().find(|s| s.action == StepAction::DeletePaths).unwrap();
+    assert_eq!(del.targets, vec![cache_item.path.clone().unwrap()]);
+    let sel = vec![cfg_item.id.clone(), cache_item.id.clone()];
+    let p3 = planner::create_uninstall(&ctx, &req(&["apt:bigeditor"], Some(sel.clone())), "test").unwrap();
+    let del = p3.steps.iter().find(|s| s.action == StepAction::DeletePaths).unwrap();
+    assert_eq!(del.targets.len(), 2);
+    assert_eq!(p3.related_items.iter().map(|i| i.id.clone()).collect::<Vec<_>>(), p.related_items.iter().map(|i| i.id.clone()).collect::<Vec<_>>());
+    // Backup mode moves the selection instead of deleting it.
+    let mut b = req(&["apt:bigeditor"], Some(sel));
+    b.purge_data = Some("backup".into());
+    let pb = planner::create_uninstall(&ctx, &b, "test").unwrap();
+    assert!(pb.steps.iter().any(|s| s.action == StepAction::BackupPaths) && !pb.steps.iter().any(|s| s.action == StepAction::DeletePaths));
+    // Unknown ids and protected apps are refused; a plain uninstall has no items.
+    assert!(matches!(planner::create_uninstall(&ctx, &req(&["apt:cowsay"], Some(vec!["it_nope".into()])), "t"), Err(PlanError::BadRequest(_))));
+    assert!(matches!(planner::create_uninstall(&ctx, &req(&["apt:coreutils"], None), "t"), Err(PlanError::Blocked(_))));
+    let plain = planner::create_uninstall(&ctx, &UninstallRequest { app_ids: vec!["apt:cowsay".into()], ..Default::default() }, "t").unwrap();
+    assert!(plain.related_items.is_empty());
+}
