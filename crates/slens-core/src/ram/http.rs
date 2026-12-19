@@ -18,7 +18,11 @@ async fn blocking<T: Send + 'static>(f: impl FnOnce() -> ApiResult<T> + Send + '
 }
 
 #[utoipa::path(get, path = "/v1/ram", params(RamQuery), responses((status = 200, description = "{meta, data}: live memory totals, top apps/processes/units by RAM (read scope). Lists hold `limit` rows; the rest is summed in `*_other`.", body = RamSample), (status = 400, body = ApiError)))]
-async fn ram(State(st): State<AppState>, Extension(c): Extension<Caller>, Query(q): Query<RamQuery>) -> ApiResult<Json<Envelope<RamSample>>> {
+async fn ram(
+    State(st): State<AppState>,
+    Extension(c): Extension<Caller>,
+    Query(q): Query<RamQuery>,
+) -> ApiResult<Json<Envelope<RamSample>>> {
     blocking(move || st.svc.ram(&q, &c)).await.map(Json)
 }
 

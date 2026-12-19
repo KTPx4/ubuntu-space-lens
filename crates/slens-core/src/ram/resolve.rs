@@ -39,13 +39,7 @@ impl Default for Resolver {
 
 impl Resolver {
     pub fn new() -> Self {
-        Resolver {
-            cache: HashMap::new(),
-            prefixes: Vec::new(),
-            flatpak_ids: HashSet::new(),
-            names: HashMap::new(),
-            loaded: None,
-        }
+        Resolver { cache: HashMap::new(), prefixes: Vec::new(), flatpak_ids: HashSet::new(), names: HashMap::new(), loaded: None }
     }
 
     /// Reload app lists if older than `max_age` (or never loaded).

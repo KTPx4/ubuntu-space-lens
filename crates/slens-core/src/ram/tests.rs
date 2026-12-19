@@ -44,7 +44,15 @@ fn fixture() -> (tempfile::TempDir, Env) {
     let r = d.path();
     let uid = my_uid();
     let procs = [
-        FakeProc { pid: 1, ppid: 0, comm: "systemd", exe: Some("/usr/lib/systemd/systemd"), cgroup: "/init.scope", rss_pages: 3000, flags: 0 },
+        FakeProc {
+            pid: 1,
+            ppid: 0,
+            comm: "systemd",
+            exe: Some("/usr/lib/systemd/systemd"),
+            cgroup: "/init.scope",
+            rss_pages: 3000,
+            flags: 0,
+        },
         FakeProc { pid: 2, ppid: 0, comm: "kthreadd", exe: None, cgroup: "/", rss_pages: 0, flags: procfs::PF_KTHREAD },
         FakeProc {
             pid: 50,
@@ -113,10 +121,14 @@ fn fixture() -> (tempfile::TempDir, Env) {
     for p in &procs {
         write_proc(r, p);
     }
-    fs::write(r.join("proc/meminfo"), "MemTotal: 1000 kB\nMemFree: 100 kB\nMemAvailable: 400 kB\nSwapTotal: 50 kB\nSwapFree: 20 kB\n").unwrap();
-    fs::create_dir_all(r.join("proc/pressure")).unwrap();
-    fs::write(r.join("proc/pressure/memory"), "some avg10=6.00 avg60=1.00 avg300=0.50 total=1\nfull avg10=1.00 avg60=0.10 avg300=0.00 total=1\n")
+    fs::write(r.join("proc/meminfo"), "MemTotal: 1000 kB\nMemFree: 100 kB\nMemAvailable: 400 kB\nSwapTotal: 50 kB\nSwapFree: 20 kB\n")
         .unwrap();
+    fs::create_dir_all(r.join("proc/pressure")).unwrap();
+    fs::write(
+        r.join("proc/pressure/memory"),
+        "some avg10=6.00 avg60=1.00 avg300=0.50 total=1\nfull avg10=1.00 avg60=0.10 avg300=0.00 total=1\n",
+    )
+    .unwrap();
     let cg = r.join("sys/fs/cgroup");
     for (rel, bytes) in [
         ("system.slice/cups.service", 7_000_000u64),
@@ -193,6 +205,54 @@ fn groups_protection_and_stop_methods() {
     assert!(term_u.protected_reason.as_deref().unwrap_or("").contains("protected process"), "{term_u:?}");
     assert_eq!(us[0].name, "app-gnome-google\\x2dchrome-200.scope", "sorted by memory");
     assert!(!s.notes.is_empty());
+}
+
+fn mk(pid: u32, ppid: u32, starttime: u64, app: Option<&str>, unit: &str, critical: Option<(&str, bool)>) -> Proc {
+    Proc {
+        pid,
+        ppid,
+        starttime,
+        uid: my_uid(),
+        rss_bytes: 1 << 20,
+        exe: Some(format!("/usr/bin/p{pid}")),
+        name: format!("p{pid}"),
+        cgroup: format!("/user.slice/user-1.slice/user@1.service/app.slice/{unit}"),
+        unit: Some((procfs::Manager::User, unit.to_string())),
+        app: app.map(str::to_string),
+        app_name: app.map(|a| format!("Name of {a}")),
+        cpu: Some(0.0),
+        first_seen: 0,
+        active_at: 0,
+        critical: critical.map(|c| c.0.to_string()),
+        seed: critical.is_some_and(|c| c.1),
+        foreign: false,
+    }
+}
+
+#[test]
+fn scope_leader_names_the_app_and_stray_children_do_not_protect_parents() {
+    let mut procs = vec![
+        mk(10, 1, 100, Some("apt:foo"), "app-gnome-foo-100.scope", None),
+        mk(11, 10, 101, None, "app-gnome-foo-100.scope", None),
+        // A child of 10 left in gnome-shell's (protected) unit.
+        mk(12, 10, 102, None, "org.gnome.Shell@x11.service", Some(("runs in a protected unit", false))),
+        // A protected process (by name) protects its parent 20.
+        mk(20, 1, 200, None, "app-gnome-term-200.scope", None),
+        mk(21, 20, 201, None, "app-gnome-term-200.scope", Some(("kiro-cli is protected", true))),
+    ];
+    protect_ancestors(&mut procs, u32::MAX);
+    let snap = Snapshot { procs, kernel_threads: 0, uid: my_uid(), at: 1000 };
+    let (gs, members) = groups(&snap);
+    let foo = gs.iter().find(|g| g.id == "app:apt:foo").unwrap();
+    assert_eq!(foo.processes, 2);
+    assert_eq!(foo.name, "Name of apt:foo");
+    assert!(!foo.protected, "{foo:?}");
+    assert_eq!(foo.stop_via, Some(StopVia::Unit));
+    assert_eq!(foo.idle_seconds, Some(1000));
+    assert_eq!(members["app:apt:foo"].len(), 2);
+    let term = gs.iter().find(|g| g.id == "unit:app-gnome-term").unwrap();
+    assert!(term.protected);
+    assert!(snap.procs[3].critical.as_deref().unwrap().starts_with("parent of protected"));
 }
 
 #[test]

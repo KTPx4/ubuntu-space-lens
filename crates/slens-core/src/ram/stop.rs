@@ -143,7 +143,13 @@ pub fn create(env: &Env, req: &StopRequest, created_by: &str) -> Result<Plan, Pl
             return Err(PlanError::BadRequest(format!("group '{gid}' is not running (GET /v1/ram lists groups)")));
         };
         let ps: Vec<&Proc> = members.get(gid).map(|v| v.iter().map(|&i| &snap.procs[i]).collect()).unwrap_or_default();
-        let title = format!("{verb} {} ({} process{}, about {} RAM)", g.name, ps.len(), if ps.len() == 1 { "" } else { "es" }, human_bytes(g.rss_bytes));
+        let title = format!(
+            "{verb} {} ({} process{}, about {} RAM)",
+            g.name,
+            ps.len(),
+            if ps.len() == 1 { "" } else { "es" },
+            human_bytes(g.rss_bytes)
+        );
         match g.stop_via {
             None => blocked.push(format!("{}: {}", g.name, g.protected_reason.as_deref().unwrap_or("protected"))),
             Some(StopVia::Flatpak) => {
@@ -225,7 +231,10 @@ pub fn create(env: &Env, req: &StopRequest, created_by: &str) -> Result<Plan, Pl
             steps.push(unit_step(req.force, title, user, bytes.0, None));
         }
         if !system.is_empty() {
-            let mut s = new_step(StepAction::StopSystemUnits, format!("Stop {} system service{}", system.len(), if system.len() == 1 { "" } else { "s" }));
+            let mut s = new_step(
+                StepAction::StopSystemUnits,
+                format!("Stop {} system service{}", system.len(), if system.len() == 1 { "" } else { "s" }),
+            );
             s.targets = system;
             s.requires_root = true;
             s.est_bytes = bytes.1;
@@ -322,7 +331,10 @@ fn run(env: &Env, s: &PlanStep, dry_run: bool) -> Result<String> {
                 if !crate::sanitize::is_valid_flatpak_ref(id) || id.contains('/') {
                     bail!("refused: bad flatpak app id {}", id.escape_default());
                 }
-                let running = snap.procs.iter().any(|p| p.app.as_deref().is_some_and(|a| a == format!("flatpak:{id}") || a == format!("flatpak:{id}~user")));
+                let running = snap
+                    .procs
+                    .iter()
+                    .any(|p| p.app.as_deref().is_some_and(|a| a == format!("flatpak:{id}") || a == format!("flatpak:{id}~user")));
                 if !running {
                     bail!("{id} is no longer running; create a new plan");
                 }
@@ -348,12 +360,8 @@ fn run(env: &Env, s: &PlanStep, dry_run: bool) -> Result<String> {
 }
 
 fn run_cmd(program: &str, args: &[&str]) -> Result<()> {
-    let out = Command::new(program)
-        .args(args)
-        .env("LC_ALL", "C")
-        .stdin(Stdio::null())
-        .output()
-        .with_context(|| format!("run {program}"))?;
+    let out =
+        Command::new(program).args(args).env("LC_ALL", "C").stdin(Stdio::null()).output().with_context(|| format!("run {program}"))?;
     if !out.status.success() {
         bail!("{program} {} failed: {}", args.join(" "), crate::sanitize::clean_text(&String::from_utf8_lossy(&out.stderr), 300));
     }

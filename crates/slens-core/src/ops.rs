@@ -27,7 +27,6 @@ pub enum HelperOp {
     SnapRefresh { names: Vec<String> },
     CleanJournal { max_size_mb: u64 },
     CleanKernels { packages: Vec<String> },
-    /// `systemctl stop` of system services (`*.service` only, protected units refused).
     SystemdStop { units: Vec<String> },
 }
 

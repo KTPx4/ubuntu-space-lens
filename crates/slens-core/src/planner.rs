@@ -157,7 +157,14 @@ fn step(action: StepAction, title: String) -> PlanStep {
     }
 }
 
-pub(crate) fn finish(kind: PlanKind, title: String, mut steps: Vec<PlanStep>, created_by: &str, cfg: &Config, mut warnings: Vec<String>) -> Plan {
+pub(crate) fn finish(
+    kind: PlanKind,
+    title: String,
+    mut steps: Vec<PlanStep>,
+    created_by: &str,
+    cfg: &Config,
+    mut warnings: Vec<String>,
+) -> Plan {
     for (i, s) in steps.iter_mut().enumerate() {
         s.id = i + 1;
     }

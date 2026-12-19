@@ -243,6 +243,8 @@ struct Known {
     unit: Option<(Manager, String)>,
     /// Identity rules decided once per process ([`static_reason`]).
     reason: Option<String>,
+    /// The reason also protects the ancestors (not for "runs in a protected unit").
+    seed: bool,
     app: Option<String>,
     ticks: u64,
     sampled: Instant,
@@ -280,6 +282,8 @@ pub(crate) struct Proc {
     pub active_at: i64,
     /// Why this process must never be stopped (identity rules), if so.
     pub critical: Option<String>,
+    /// `critical` also protects the ancestors.
+    pub seed: bool,
     /// Belongs to another user.
     pub foreign: bool,
 }
@@ -337,25 +341,38 @@ fn is_container_unit(u: &str) -> bool {
     u.starts_with("session-") || u == "init.scope" || u.starts_with("user@")
 }
 
-/// Identity rules that do not depend on other processes.
-fn static_reason(pid: u32, exe: Option<&str>, comm: &str, cgroup: &str, unit: Option<&(Manager, String)>) -> Option<String> {
+/// Identity rules that do not depend on other processes. The flag says
+/// whether the ancestors are protected too: a stray child left in a protected
+/// unit's cgroup (e.g. a helper an app forked before it moved to its own
+/// scope) must not protect the app that spawned it.
+fn static_reason(pid: u32, exe: Option<&str>, comm: &str, cgroup: &str, unit: Option<&(Manager, String)>) -> Option<(String, bool)> {
     if pid == 1 {
-        return Some("PID 1 (init)".into());
+        return Some(("PID 1 (init)".into(), true));
     }
     let base = exe.and_then(|e| e.rsplit('/').next()).unwrap_or("");
     if let Some(r) = process_reason(base, comm) {
-        return Some(r);
+        return Some((r, true));
     }
     if cgroup.split('/').any(|c| c.starts_with("kirocrew")) || exe.is_some_and(|e| e.contains("/.kiro/") || e.contains("/kiro-cli")) {
-        return Some("part of the Kiro gateway (kirocrew / kiro-cli)".into());
+        return Some(("part of the Kiro gateway (kirocrew / kiro-cli)".into(), true));
     }
     if let Some((_, u)) = unit
         && !is_container_unit(u)
         && let Some(r) = unit_reason(u, &[])
     {
-        return Some(format!("runs in a protected unit: {r}"));
+        return Some((format!("runs in a protected unit: {r}"), false));
     }
     None
+}
+
+/// Real uid from `/proc/<pid>/status` (the directory owner is root for
+/// non-dumpable processes of any user).
+fn real_uid(dir: &Path) -> u32 {
+    std::fs::read_to_string(dir.join("status"))
+        .ok()
+        .and_then(|t| t.lines().find_map(|l| l.strip_prefix("Uid:")).and_then(|v| v.split_ascii_whitespace().next()?.parse().ok()))
+        .or_else(|| std::fs::metadata(dir).ok().map(|m| m.uid()))
+        .unwrap_or(u32::MAX)
 }
 
 /// Read every process once. Uses and updates the per-root cache.
@@ -394,7 +411,7 @@ pub(crate) fn snapshot(env: &Env) -> Snapshot {
         let fresh = cache.procs.get(&pid).is_none_or(|k| k.starttime != st.starttime);
         if fresh {
             let dir = p.proc.join(pid.to_string());
-            let puid = std::fs::metadata(&dir).map(|m| m.uid()).unwrap_or(u32::MAX);
+            let puid = real_uid(&dir);
             let exe = resolve::read_exe(&dir);
             let cg_text = std::fs::read_to_string(dir.join("cgroup")).unwrap_or_default();
             let cgroup = procfs::cgroup_path(&cg_text).to_string();
@@ -411,7 +428,10 @@ pub(crate) fn snapshot(env: &Env) -> Snapshot {
             let base = exe.as_deref().and_then(|e| e.rsplit('/').next()).filter(|b| !b.is_empty());
             let name = clean_text(base.unwrap_or(&st.comm), 80);
             let unit = procfs::unit_of(&cgroup, uid).map(|(m, u)| (m, u.to_string()));
-            let reason = static_reason(pid, exe.as_deref(), &st.comm, &cgroup, unit.as_ref());
+            let (reason, seed) = match static_reason(pid, exe.as_deref(), &st.comm, &cgroup, unit.as_ref()) {
+                Some((r, s)) => (Some(r), s),
+                None => (None, false),
+            };
             cache.procs.insert(
                 pid,
                 Known {
@@ -422,6 +442,7 @@ pub(crate) fn snapshot(env: &Env) -> Snapshot {
                     cgroup,
                     unit,
                     reason,
+                    seed,
                     app,
                     ticks: st.ticks,
                     sampled: instant,
@@ -463,6 +484,7 @@ pub(crate) fn snapshot(env: &Env) -> Snapshot {
             cpu,
             first_seen: k.first_seen,
             active_at: k.active_at,
+            seed: k.seed,
             critical,
             foreign: k.uid != uid,
         });
@@ -480,7 +502,7 @@ fn protect_ancestors(procs: &mut [Proc], self_pid: u32) {
     let idx: HashMap<u32, usize> = procs.iter().enumerate().map(|(i, p)| (p.pid, i)).collect();
     let mut seeds: Vec<(u32, String)> = procs
         .iter()
-        .filter(|p| p.critical.is_some())
+        .filter(|p| p.critical.is_some() && p.seed)
         .map(|p| (p.ppid, format!("parent of protected {} ({})", p.name, p.pid)))
         .collect();
     if let Some(&i) = idx.get(&self_pid) {
@@ -499,16 +521,28 @@ fn protect_ancestors(procs: &mut [Proc], self_pid: u32) {
     }
 }
 
-fn group_key(p: &Proc) -> (String, GroupKind, String) {
+/// User app scopes (`app-*.scope` / `app-*.service`): one launched app each.
+fn app_unit(unit: &Option<(Manager, String)>) -> Option<&str> {
+    unit.as_ref().filter(|(m, u)| *m == Manager::User && u.starts_with("app-")).map(|(_, u)| u.as_str())
+}
+
+/// Group of a process: the app of its app scope's oldest process, else its
+/// own app, else its unit family, else its name.
+fn group_key(p: &Proc, scope_app: &HashMap<&str, (&str, Option<&str>)>) -> (String, GroupKind, String, Option<String>) {
+    if let Some(u) = app_unit(&p.unit)
+        && let Some((a, name)) = scope_app.get(u)
+    {
+        return (format!("app:{a}"), GroupKind::App, name.unwrap_or(a).to_string(), Some(a.to_string()));
+    }
     if let Some(a) = &p.app {
-        return (format!("app:{a}"), GroupKind::App, p.app_name.clone().unwrap_or_else(|| a.clone()));
+        return (format!("app:{a}"), GroupKind::App, p.app_name.clone().unwrap_or_else(|| a.clone()), Some(a.clone()));
     }
     if let Some((_, u)) = &p.unit
         && !is_container_unit(u)
     {
-        return (format!("unit:{}", procfs::unit_family(u)), GroupKind::Unit, clean_text(&procfs::unit_label(u), 80));
+        return (format!("unit:{}", procfs::unit_family(u)), GroupKind::Unit, clean_text(&procfs::unit_label(u), 80), None);
     }
-    (format!("proc:{}", p.name), GroupKind::Process, p.name.clone())
+    (format!("proc:{}", p.name), GroupKind::Process, p.name.clone(), None)
 }
 
 /// Build groups from a snapshot. Sorted by RSS, largest first.
@@ -516,12 +550,23 @@ pub(crate) fn groups(snap: &Snapshot) -> (Vec<RamGroup>, HashMap<String, Vec<usi
     let mut members: HashMap<String, Vec<usize>> = HashMap::new();
     let mut meta: HashMap<String, (GroupKind, String, Option<String>)> = HashMap::new();
     let mut unit_groups: HashMap<&str, BTreeSet<String>> = HashMap::new();
+    // app scope -> (starttime, app, display name) of its oldest process
+    let mut leaders: HashMap<&str, (u64, Option<&str>, Option<&str>)> = HashMap::new();
+    for p in &snap.procs {
+        if let Some(u) = app_unit(&p.unit) {
+            let e = leaders.entry(u).or_insert((u64::MAX, None, None));
+            if p.starttime < e.0 {
+                *e = (p.starttime, p.app.as_deref(), p.app_name.as_deref());
+            }
+        }
+    }
+    let scope_app: HashMap<&str, (&str, Option<&str>)> = leaders.into_iter().filter_map(|(u, (_, a, n))| Some((u, (a?, n)))).collect();
     for (i, p) in snap.procs.iter().enumerate() {
-        let (id, kind, name) = group_key(p);
+        let (id, kind, name, app) = group_key(p, &scope_app);
         if let Some((_, u)) = &p.unit {
             unit_groups.entry(u.as_str()).or_default().insert(id.clone());
         }
-        meta.entry(id.clone()).or_insert((kind, name, p.app.clone()));
+        meta.entry(id.clone()).or_insert((kind, name, app));
         members.entry(id).or_default().push(i);
     }
     let mut out = Vec::with_capacity(members.len());
@@ -533,7 +578,9 @@ pub(crate) fn groups(snap: &Snapshot) -> (Vec<RamGroup>, HashMap<String, Vec<usi
         let cpu: Option<f64> = ps.iter().map(|p| p.cpu).sum::<Option<f64>>().map(|c| (c * 10.0).round() / 10.0);
         let own_units = !units.is_empty()
             && ps.iter().all(|p| {
-                p.unit.as_ref().is_some_and(|(m, u)| *m == Manager::User && !is_container_unit(u) && crate::protected::is_valid_user_unit(u))
+                p.unit
+                    .as_ref()
+                    .is_some_and(|(m, u)| *m == Manager::User && !is_container_unit(u) && crate::protected::is_valid_user_unit(u))
             })
             && units.iter().all(|u| unit_groups.get(u.as_str()).is_some_and(|g| g.len() == 1));
         let flatpak = app.as_deref().and_then(|a| a.strip_prefix("flatpak:")).is_some_and(|a| !a.contains('@'));

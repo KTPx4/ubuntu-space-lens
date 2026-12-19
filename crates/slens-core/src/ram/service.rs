@@ -25,12 +25,24 @@ impl Service {
         match super::stop::create(&self.env, req, &caller.actor) {
             Ok(p) => {
                 Store::open_rw(&self.env).map_err(ApiError::internal)?.save_plan(&p)?;
-                crate::audit::record(&self.env, &caller.actor, "plan_create", &json!({ "kind": "stop", "req": params }), &format!("created {}", p.id));
+                crate::audit::record(
+                    &self.env,
+                    &caller.actor,
+                    "plan_create",
+                    &json!({ "kind": "stop", "req": params }),
+                    &format!("created {}", p.id),
+                );
                 Ok(p)
             }
             Err(e) => {
                 let err: ApiError = e.into();
-                crate::audit::record(&self.env, &caller.actor, "plan_create", &json!({ "kind": "stop", "req": params }), &format!("refused: {err}"));
+                crate::audit::record(
+                    &self.env,
+                    &caller.actor,
+                    "plan_create",
+                    &json!({ "kind": "stop", "req": params }),
+                    &format!("refused: {err}"),
+                );
                 Err(err)
             }
         }

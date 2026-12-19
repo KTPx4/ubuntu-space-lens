@@ -271,6 +271,9 @@ pub fn tool_table() -> Vec<(Value, Scope)> {
             Scope::Execute,
         ),
     ]
+    .into_iter()
+    .chain(crate::mcp_ram::tools())
+    .collect()
 }
 
 pub fn tool_defs() -> Vec<Value> {
@@ -402,6 +405,7 @@ fn call(svc: &Service, caller: &Caller, name: &str, a: &Value) -> Result<(Value,
             let id = s(a, "plan_id").ok_or_else(|| ApiError::bad("plan_id required"))?;
             to_v(svc.plan_execute(&id, b(a, "dry_run").unwrap_or(false), caller, &PkexecRunner::default()))?
         }
+        n if crate::mcp_ram::handles(n) => crate::mcp_ram::call(svc, caller, n, a)?,
         other => return Err(ApiError::new(404, format!("unknown tool '{other}'"))),
     };
     Ok((v, None))
