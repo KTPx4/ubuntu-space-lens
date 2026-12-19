@@ -70,6 +70,27 @@ jq -e '.status == "done"' /tmp/res.json >/dev/null && pass "plan executed" || fa
 dpkg -s cowsay >/dev/null 2>&1 && fail "cowsay still installed" || pass "cowsay purged"
 freed=$(jq '.result.freed_bytes_measured' /tmp/res.json)
 [ "$freed" -gt 0 ] && pass "bytes freed measured: $freed (package size was $size)" || fail "freed=$freed"
+echo "== full uninstall: related items, selection, execute"
+apt-get install -y -qq cowsay >/dev/null 2>&1
+mkdir -p /root/.config/cowsay /root/.cache/cowsay /root/.local/share/cowsay
+echo cfg > /root/.config/cowsay/c; head -c 100000 /dev/zero > /root/.cache/cowsay/blob; echo d > /root/.local/share/cowsay/d
+$S refresh --scope all --wait -q
+fj=$($S plan create uninstall apt:cowsay --full --json)
+echo "$fj" | jq -c '[.related_items[] | {kind, label, bytes, selectable, selected}]'
+echo "$fj" | jq -e '[.related_items[] | select(.kind=="cache")][0].selected == true' >/dev/null && pass "cache on by default" || fail "cache default"
+echo "$fj" | jq -e '[.related_items[] | select(.kind=="config")][0].selected == false' >/dev/null && pass "config off by default" || fail "config default"
+sel=$(echo "$fj" | jq -r '[.related_items[] | select(.selected or .kind=="config") | .id] | join(",")')
+fj=$($S plan create uninstall apt:cowsay --full --select "$sel" --json)
+pid=$(echo "$fj" | jq -r '.id')
+echo "$fj" | jq -c '{id, title, est_bytes, steps: [.steps[] | {action, targets}]}'
+code=${pid: -4}
+echo "$code" | script -qec "$S plan approve $pid" /dev/null | tail -2
+$S plan apply "$pid" --json > /tmp/full.json || true
+jq -e '.status == "done"' /tmp/full.json >/dev/null && pass "full plan executed" || { cat /tmp/full.json; fail "full plan failed"; }
+dpkg -s cowsay >/dev/null 2>&1 && fail "cowsay still installed" || pass "cowsay purged"
+[ -e /root/.config/cowsay ] && fail "selected config kept" || pass "selected config deleted"
+[ -e /root/.cache/cowsay ] && fail "selected cache kept" || pass "selected cache deleted"
+[ -e /root/.local/share/cowsay/d ] && pass "unselected user data kept" || fail "unselected data was deleted"
 echo "== audit"
 tail -n 4 /tmp/slens/audit.log | cut -c1-200
 echo "ALL CONTAINER TESTS PASSED"
