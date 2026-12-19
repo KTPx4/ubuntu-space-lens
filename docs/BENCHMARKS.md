@@ -22,7 +22,7 @@ Reproduce: `make bench` (scans + queries + MCP + daemon, `scripts/bench.sh`),
 | Cache query (CLI/MCP) < 50 ms | CLI 3.3–16.7 ms incl. process start; MCP 0.8–16.9 ms per read tool | ✅ |
 | Daemon idle RSS < 25 MB | 11.1–11.5 MB with the tracker on | ✅ |
 | Daemon idle CPU ~0 % | 0.067 % of one core over 45 s | ✅ |
-| GUI opens < 1.5 s | first paint 1.0–1.2 s, all data rendered 1.23–1.39 s (host, 3 runs) | ✅ |
+| GUI opens < 1.5 s | first screen from cache 0.67–1.46 s; all lists loaded 0.79–1.59 s (host, final build, 3 runs; the 1.46/1.59 s run was the first after a rebuild) | ✅ first screen; all-data once 0.09 s over |
 | Scroll 5,000 rows smooth | host: p50 22 ms, p95 27 ms per frame (45 fps median) | ✅ (see notes) |
 | .deb size reasonable | 5.8 MB (installed 19 MB) | ✅ |
 | `snapshot.md` ≤ 4k tokens | 9,812 chars ≈ 2,453 tokens | ✅ |
@@ -129,7 +129,9 @@ Startup = process start → first screen painted from cache (`first-paint`) and
 
 | Where | first paint | all data |
 |---|---:|---:|
-| Host (X11, GPU, 3 runs) | 1,197 / 1,053 / 998 ms | 1,387 / 1,311 / 1,230 ms |
+| Host, final build (DMABUF renderer off by default, 3 runs) | 1,463 / 680 / 666 ms | 1,590 / 802 / 791 ms |
+| Host, DMABUF renderer on (1 run) | 1,824 ms | 1,981 ms |
+| Host, before the default change, renderer off by env (3 runs) | 1,197 / 1,053 / 998 ms | 1,387 / 1,311 / 1,230 ms |
 | Xvfb, software rendering (5 runs) | 1,208 / 865 / 860 / 851 / 867 ms | 1,423 / 1,040 / 1,047 / 1,022 / 1,060 ms |
 
 Scrolling the Apps list through 5,000 rows (the 2,501 real apps duplicated),
