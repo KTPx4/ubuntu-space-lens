@@ -172,13 +172,14 @@ it. Each was the simplest safe option that met the requirement.
   a `<TOKEN>` placeholder. A test checks that every tool in the guide appears in
   the prompt. The prompt never contains a real token. Export writes
   `~/Downloads/spacelens-api-prompt.md` (Tauri command `export_prompt`, 256 KiB cap).
-- **D-37 Custom title bar.** `decorations: false`, a Svelte title bar with
-  `data-tauri-drag-region` (Tauri's own drag script toggles maximize on double
-  click), minimize/maximize/close buttons, and 8 invisible edge handles that call
-  `startResizeDragging` so resizing works without the GTK frame. Colors come from
-  theme tokens. Capabilities added: minimize, toggle-maximize,
-  internal-toggle-maximize, is-maximized, close, start-dragging,
-  start-resize-dragging.
+- **D-37 Custom title bar.** `decorations: false`, a Svelte title bar, minimize/maximize/close
+  buttons, and 8 invisible edge handles that call `startResizeDragging` so resizing works without
+  the GTK frame. Dragging starts on the first mouse move (`startDragging`), double click calls
+  `toggleMaximize`. Tauri's `data-tauri-drag-region` was tried first and dropped: it starts the
+  window manager's move grab on mouse down, which swallowed the second press, so double-click
+  maximize never fired (measured with openbox and metacity in `tests/titlebar-e2e.sh`).
+  Colors come from theme tokens. Capabilities: minimize, toggle-maximize, is-maximized, close,
+  start-dragging, start-resize-dragging.
 - **D-38 Full uninstall UI** follows D-32: the Uninstall button creates a plan
   with `full: true`; each checkbox sends the whole `select` list again and the
   drawer shows the new plan. User data is off by default because the server

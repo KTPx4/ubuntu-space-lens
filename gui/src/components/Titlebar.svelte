@@ -25,6 +25,31 @@
     };
   });
 
+  // Drag starts on the first mouse move, not on mouse down. Starting the window manager's move
+  // grab on press swallows the second press of a double click, so maximize never fired (D-37).
+  let armed = false;
+  let px = 0;
+  let py = 0;
+  function down(e: MouseEvent) {
+    if (e.button !== 0 || (e.target as HTMLElement).closest('button')) return;
+    if (e.detail === 2) {
+      armed = false;
+      win?.toggleMaximize();
+      return;
+    }
+    armed = true;
+    px = e.screenX;
+    py = e.screenY;
+  }
+  function move(e: MouseEvent) {
+    if (!armed) return;
+    if (e.buttons !== 1) armed = false;
+    else if (Math.abs(e.screenX - px) + Math.abs(e.screenY - py) > 3) {
+      armed = false;
+      win?.startDragging().catch(() => {});
+    }
+  }
+
   type Dir = 'North' | 'South' | 'East' | 'West' | 'NorthEast' | 'NorthWest' | 'SouthEast' | 'SouthWest';
   const edges: Dir[] = ['North', 'South', 'East', 'West', 'NorthEast', 'NorthWest', 'SouthEast', 'SouthWest'];
   const resize = (d: Dir) => (e: MouseEvent) => {
@@ -32,9 +57,8 @@
   };
 </script>
 
-<!-- Double-click on the drag region toggles maximize (Tauri's built-in drag.js). -->
-<div class="titlebar" data-tauri-drag-region>
-  <span class="ttl" data-tauri-drag-region data-testid="tb-drag">SpaceLens</span>
+<div class="titlebar" role="presentation" onmousedown={down} onmousemove={move} onmouseup={() => (armed = false)} onmouseleave={() => (armed = false)}>
+  <span class="ttl" data-testid="tb-drag">SpaceLens</span>
   <div class="ctl">
     <button data-testid="tb-min" onclick={() => win?.minimize()} aria-label={t('win.minimize')} title={t('win.minimize')}><Icon name="minimize" size={14} /></button>
     <button data-testid="tb-max" onclick={() => win?.toggleMaximize()} aria-label={maximized ? t('win.restore') : t('win.maximize')} title={maximized ? t('win.restore') : t('win.maximize')}>
