@@ -87,6 +87,11 @@ impl Caller {
     pub fn require(&self, s: Scope) -> ApiResult<()> {
         if self.scopes.contains(&s) {
             Ok(())
+        } else if s == Scope::Approve {
+            Err(ApiError::forbidden(format!(
+                "approval is human-only (caller {}): the user approves in the SpaceLens app (Cleanup -> Plans) or runs `slens plan approve <id>` in a terminal",
+                self.actor
+            )))
         } else {
             Err(ApiError::forbidden(format!(
                 "scope '{}' required (caller {} has {:?}); enable it explicitly, e.g. `slens mcp --scopes read,propose,execute`",
@@ -350,17 +355,34 @@ impl Service {
         Ok(Envelope { meta: env_meta(self, Some(&store), &cfg), data: v })
     }
 
-    pub fn search(&self, q: &str, limit: Option<usize>, caller: &Caller) -> ApiResult<Envelope<Vec<Value>>> {
-        self.list(&ListQuery { q: Some(q.into()), limit, sort: Some("total".into()), ..Default::default() }, RefreshPolicy::Never, caller)
+    pub fn search(&self, q: &str, limit: Option<usize>, fields: Option<&str>, caller: &Caller) -> ApiResult<Envelope<Vec<Value>>> {
+        self.list(
+            &ListQuery { q: Some(q.into()), limit, sort: Some("total".into()), fields: fields.map(str::to_string), ..Default::default() },
+            RefreshPolicy::Never,
+            caller,
+        )
     }
 
-    pub fn top(&self, by: &str, limit: Option<usize>, apps_only: bool, caller: &Caller) -> ApiResult<Envelope<Vec<Value>>> {
+    pub fn top(
+        &self,
+        by: &str,
+        limit: Option<usize>,
+        apps_only: bool,
+        fields: Option<&str>,
+        caller: &Caller,
+    ) -> ApiResult<Envelope<Vec<Value>>> {
         let sort = match by {
             "size" | "data" | "cache" | "total" => by,
             other => return Err(ApiError::bad(format!("bad 'by' value '{other}' (size|data|cache|total)"))),
         };
         self.list(
-            &ListQuery { sort: Some(sort.into()), limit: Some(limit.unwrap_or(20)), apps_only: Some(apps_only), ..Default::default() },
+            &ListQuery {
+                sort: Some(sort.into()),
+                limit: Some(limit.unwrap_or(20)),
+                apps_only: Some(apps_only),
+                fields: fields.map(str::to_string),
+                ..Default::default()
+            },
             RefreshPolicy::Never,
             caller,
         )
@@ -371,6 +393,7 @@ impl Service {
         days: Option<u32>,
         limit: Option<usize>,
         include_unknown: bool,
+        fields: Option<&str>,
         caller: &Caller,
     ) -> ApiResult<Envelope<Vec<Value>>> {
         let cfg = self.cfg();
@@ -381,6 +404,7 @@ impl Service {
                 apps_only: Some(true),
                 sort: Some("total".into()),
                 limit: Some(limit.unwrap_or(20)),
+                fields: fields.map(str::to_string),
                 ..Default::default()
             },
             RefreshPolicy::Never,
@@ -397,9 +421,14 @@ impl Service {
         Ok(r)
     }
 
-    pub fn orphans(&self, limit: Option<usize>, caller: &Caller) -> ApiResult<Envelope<Vec<Value>>> {
+    pub fn orphans(&self, limit: Option<usize>, fields: Option<&str>, caller: &Caller) -> ApiResult<Envelope<Vec<Value>>> {
         self.list(
-            &ListQuery { tag: Some("orphan".into()), limit: Some(limit.unwrap_or(100)), ..Default::default() },
+            &ListQuery {
+                tag: Some("orphan".into()),
+                limit: Some(limit.unwrap_or(100)),
+                fields: fields.map(str::to_string),
+                ..Default::default()
+            },
             RefreshPolicy::Never,
             caller,
         )

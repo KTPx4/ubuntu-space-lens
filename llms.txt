@@ -1,0 +1,9 @@
+# SpaceLens
+
+> Linux disk-usage and app manager with a cache-first API for AI agents. Read the cache; never scan the disk yourself; never change the system outside an approved plan.
+
+- [AI guide](docs/AI_GUIDE.md): rules, workflow, MCP tools, CLI commands, real examples, error codes. Installed copy: /usr/share/doc/spacelens/AI_GUIDE.md
+- [Machine snapshot](~/.local/share/slens/snapshot.md): the whole machine in about 2.5k tokens (disk, top apps, least-recently-used apps, orphans, reclaimable space). JSON twin: ~/.local/share/slens/snapshot.json
+- [OpenAPI 3.1](docs/openapi.json): REST API served on the Unix socket $XDG_RUNTIME_DIR/slens.sock (also GET /openapi.json)
+- MCP server: `slens mcp` (stdio). Call `get_overview` first.
+- [Safety model](docs/SAFETY.md): protected packages, scopes, human approval.

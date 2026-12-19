@@ -1,0 +1,1 @@
+{"code":422,"error":"refused: the plan would touch protected packages","reasons":["pop-desktop is an Essential/Protected package"]}

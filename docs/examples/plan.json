@@ -1,0 +1,104 @@
+{
+ "approval": null,
+ "cascade_count": 0,
+ "content_hash": "4787cb31622fd5f077df0bcd5b67e1aff4f351b30ba24c1ad47d54d3dd14ce88",
+ "created_at": "2026-12-19T08:26:33Z",
+ "created_by": "mcp:fresh-agent",
+ "est_bytes": 11366551552,
+ "id": "pl_026882b5e56c",
+ "irreversible": [
+  "Clear pnpm content store (~/.local/share/pnpm/store) (3.7 GiB)",
+  "Clear npm download cache (~/.npm/_cacache) (3.6 GiB)",
+  "Remove unused Flatpak runtimes (~3.3 GiB)"
+ ],
+ "kind": "cleanup",
+ "next_step": "Show this plan to the user (title, est_bytes, steps, cascade, irreversible). Ask them to approve it in the SpaceLens app (Cleanup \u2192 Plans) or run `slens plan approve pl_026882b5e56c` in a terminal. Then call execute_plan {\"plan_id\":\"pl_026882b5e56c\"} (needs the execute scope).",
+ "requires_root": true,
+ "result": null,
+ "risk": "low",
+ "status": "pending",
+ "steps": [
+  {
+   "action": "clean_user_cache",
+   "app_ids": [],
+   "autoremove": [],
+   "cascade": [],
+   "est_bytes": 3952332800,
+   "id": 1,
+   "notes": [
+    "Re-downloaded by the tool on next use."
+   ],
+   "paths": [
+    {
+     "bytes": 3952332800,
+     "confidence": "high",
+     "path": "/home/user/.local/share/pnpm/store"
+    }
+   ],
+   "requires_root": false,
+   "reversible": false,
+   "risk": "low",
+   "targets": [
+    "/home/user/.local/share/pnpm/store"
+   ],
+   "title": "Clear pnpm content store (~/.local/share/pnpm/store) (3.7 GiB)"
+  },
+  {
+   "action": "clean_user_cache",
+   "app_ids": [],
+   "autoremove": [],
+   "cascade": [],
+   "est_bytes": 3851591680,
+   "id": 2,
+   "notes": [
+    "Re-downloaded by the tool on next use."
+   ],
+   "paths": [
+    {
+     "bytes": 3851591680,
+     "confidence": "high",
+     "path": "/home/user/.npm/_cacache"
+    }
+   ],
+   "requires_root": false,
+   "reversible": false,
+   "risk": "low",
+   "targets": [
+    "/home/user/.npm/_cacache"
+   ],
+   "title": "Clear npm download cache (~/.npm/_cacache) (3.6 GiB)"
+  },
+  {
+   "action": "flatpak_uninstall_unused",
+   "app_ids": [],
+   "autoremove": [],
+   "cascade": [],
+   "est_bytes": 3562627072,
+   "id": 3,
+   "notes": [
+    "Runtimes no installed app needs (`flatpak uninstall --system --unused`). Estimate: flatpak decides the final set."
+   ],
+   "paths": [],
+   "requires_root": true,
+   "reversible": false,
+   "risk": "low",
+   "targets": [
+    "system:runtime/org.freedesktop.Platform.Compat.i386/x86_64/25.08",
+    "system:runtime/org.freedesktop.Platform.GL32.default/x86_64/25.08",
+    "system:runtime/org.freedesktop.Platform.GL32.default/x86_64/25.08-extra",
+    "system:runtime/org.freedesktop.Platform.codecs_extra.i386/x86_64/25.08-extra",
+    "system:runtime/org.gnome.Platform.Locale/x86_64/49",
+    "system:runtime/org.gnome.Platform.Locale/x86_64/50",
+    "system:runtime/org.gnome.Platform/x86_64/49",
+    "system:runtime/org.gnome.Platform/x86_64/50",
+    "system:runtime/org.winehq.Wine.gecko/x86_64/stable-25.08",
+    "system:runtime/org.winehq.Wine.mono/x86_64/stable-25.08"
+   ],
+   "title": "Remove unused Flatpak runtimes (~3.3 GiB)"
+  }
+ ],
+ "strong_confirm_required": false,
+ "title": "Free 10.0 GiB (safe)",
+ "updated_at": "2026-12-19T08:26:33Z",
+ "warnings": []
+}

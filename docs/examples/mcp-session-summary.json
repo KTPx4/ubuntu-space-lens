@@ -1,0 +1,43 @@
+[
+ {
+  "call": "initialize",
+  "ms": 1.9,
+  "protocolVersion": "2025-06-18"
+ },
+ {
+  "call": "get_overview",
+  "ms": 2.1,
+  "isError": false,
+  "text_chars": 9812
+ },
+ {
+  "call": "top_space_users",
+  "ms": 17.8,
+  "isError": false,
+  "text_chars": 2268
+ },
+ {
+  "call": "find_unused",
+  "ms": 12.7,
+  "isError": false,
+  "text_chars": 2484
+ },
+ {
+  "call": "get_app",
+  "ms": 1.2,
+  "isError": false,
+  "text_chars": 1782
+ },
+ {
+  "call": "create_cleanup_plan",
+  "ms": 29.1,
+  "isError": false,
+  "text_chars": 2696
+ },
+ {
+  "call": "execute_plan",
+  "ms": 0.7,
+  "isError": true,
+  "text_chars": 139
+ }
+]

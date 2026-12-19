@@ -37,6 +37,10 @@ fn tool(name: &str, title: &str, desc: &str, props: Value, required: &[&str], an
     })
 }
 
+fn fields_prop() -> Value {
+    json!({ "type": "string", "description": "Comma-separated field names, 'compact' (default) or 'all'. Example: \"id,display_name,total_human,last_used_at,last_used_source\"" })
+}
+
 fn refresh_prop() -> Value {
     json!({ "type": "string", "enum": ["never", "if_stale", "always"], "default": "never", "description": "never = answer from cache now (default); if_stale = incremental refresh first when stale; always = refresh first." })
 }
@@ -109,7 +113,7 @@ pub fn tool_table() -> Vec<(Value, Scope)> {
                 &format!(
                     "Substring search over id, name, display name and summary, sorted by size. Example: {{\"q\":\"office\"}}.{untrusted}"
                 ),
-                json!({ "q": { "type": "string" }, "limit": { "type": "integer", "default": 20 } }),
+                json!({ "q": { "type": "string" }, "limit": { "type": "integer", "default": 20 }, "fields": fields_prop() }),
                 &["q"],
                 ro(),
             ),
@@ -122,7 +126,7 @@ pub fn tool_table() -> Vec<(Value, Scope)> {
                 &format!(
                     "Apps using the most space. by: total (files+data+cache, default), size (own files), data, cache. apps_only hides libraries/runtimes. Example: {{\"by\":\"total\",\"limit\":10,\"apps_only\":true}}.{untrusted}"
                 ),
-                json!({ "by": { "type": "string", "enum": ["total", "size", "data", "cache"] }, "limit": { "type": "integer", "default": 20 }, "apps_only": { "type": "boolean" } }),
+                json!({ "by": { "type": "string", "enum": ["total", "size", "data", "cache"] }, "limit": { "type": "integer", "default": 20 }, "apps_only": { "type": "boolean" }, "fields": fields_prop() }),
                 &[],
                 ro(),
             ),
@@ -135,7 +139,7 @@ pub fn tool_table() -> Vec<(Value, Scope)> {
                 &format!(
                     "User-facing apps not used for at least `days` (default from config, 90). Each item has last_used_at and last_used_source (tracker = seen running, reliable after tracking_since; recent_files / atime / data_mtime = heuristics). include_unknown adds apps with no signal. Example: {{\"days\":90,\"include_unknown\":true}}.{untrusted}"
                 ),
-                json!({ "days": { "type": "integer", "minimum": 1 }, "limit": { "type": "integer", "default": 20 }, "include_unknown": { "type": "boolean", "default": false } }),
+                json!({ "days": { "type": "integer", "minimum": 1 }, "limit": { "type": "integer", "default": 20 }, "include_unknown": { "type": "boolean", "default": false }, "fields": fields_prop() }),
                 &[],
                 ro(),
             ),
@@ -146,7 +150,7 @@ pub fn tool_table() -> Vec<(Value, Scope)> {
                 "find_orphans",
                 "Orphan packages",
                 &format!("Auto-installed apt packages that nothing depends on (what `apt autoremove` would remove).{untrusted}"),
-                json!({ "limit": { "type": "integer", "default": 100 } }),
+                json!({ "limit": { "type": "integer", "default": 100 }, "fields": fields_prop() }),
                 &[],
                 ro(),
             ),
@@ -336,12 +340,24 @@ fn call(svc: &Service, caller: &Caller, name: &str, a: &Value) -> Result<(Value,
             caller,
         ))?,
         "get_app" => to_v(svc.get(&s(a, "id").ok_or_else(|| ApiError::bad("id required"))?, s(a, "fields").as_deref(), caller))?,
-        "search_apps" => to_v(svc.search(&s(a, "q").ok_or_else(|| ApiError::bad("q required"))?, u(a, "limit"), caller))?,
-        "top_space_users" => {
-            to_v(svc.top(&s(a, "by").unwrap_or_else(|| "total".into()), u(a, "limit"), b(a, "apps_only").unwrap_or(false), caller))?
+        "search_apps" => {
+            to_v(svc.search(&s(a, "q").ok_or_else(|| ApiError::bad("q required"))?, u(a, "limit"), s(a, "fields").as_deref(), caller))?
         }
-        "find_unused" => to_v(svc.unused(u(a, "days").map(|x| x as u32), u(a, "limit"), b(a, "include_unknown").unwrap_or(false), caller))?,
-        "find_orphans" => to_v(svc.orphans(u(a, "limit"), caller))?,
+        "top_space_users" => to_v(svc.top(
+            &s(a, "by").unwrap_or_else(|| "total".into()),
+            u(a, "limit"),
+            b(a, "apps_only").unwrap_or(false),
+            s(a, "fields").as_deref(),
+            caller,
+        ))?,
+        "find_unused" => to_v(svc.unused(
+            u(a, "days").map(|x| x as u32),
+            u(a, "limit"),
+            b(a, "include_unknown").unwrap_or(false),
+            s(a, "fields").as_deref(),
+            caller,
+        ))?,
+        "find_orphans" => to_v(svc.orphans(u(a, "limit"), s(a, "fields").as_deref(), caller))?,
         "list_reclaimable" => to_v(svc.reclaimable(caller))?,
         "list_user_dirs" => to_v(svc.user_dirs(u(a, "limit").unwrap_or(30), caller))?,
         "check_updates" => to_v(svc.updates(caller))?,

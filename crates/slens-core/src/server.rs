@@ -106,6 +106,7 @@ pub struct FieldsParam {
 pub struct SearchParams {
     pub q: String,
     pub limit: Option<usize>,
+    pub fields: Option<String>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -115,6 +116,7 @@ pub struct TopParams {
     pub by: Option<String>,
     pub limit: Option<usize>,
     pub apps_only: Option<bool>,
+    pub fields: Option<String>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -123,6 +125,7 @@ pub struct UnusedParams {
     pub days: Option<u32>,
     pub limit: Option<usize>,
     pub include_unknown: Option<bool>,
+    pub fields: Option<String>,
 }
 
 #[derive(Deserialize, IntoParams)]
@@ -130,6 +133,7 @@ pub struct UnusedParams {
 pub struct LimitParams {
     pub limit: Option<usize>,
     pub status: Option<String>,
+    pub fields: Option<String>,
 }
 
 #[derive(Deserialize, ToSchema)]
@@ -195,7 +199,7 @@ async fn search(
     Extension(c): Extension<Caller>,
     Query(p): Query<SearchParams>,
 ) -> ApiResult<Json<Envelope<Vec<Value>>>> {
-    blocking(move || st.svc.search(&p.q, p.limit, &c)).await.map(Json)
+    blocking(move || st.svc.search(&p.q, p.limit, p.fields.as_deref(), &c)).await.map(Json)
 }
 
 #[utoipa::path(get, path = "/v1/top", params(TopParams), responses((status = 200)))]
@@ -204,7 +208,9 @@ async fn top(
     Extension(c): Extension<Caller>,
     Query(p): Query<TopParams>,
 ) -> ApiResult<Json<Envelope<Vec<Value>>>> {
-    blocking(move || st.svc.top(p.by.as_deref().unwrap_or("total"), p.limit, p.apps_only.unwrap_or(false), &c)).await.map(Json)
+    blocking(move || st.svc.top(p.by.as_deref().unwrap_or("total"), p.limit, p.apps_only.unwrap_or(false), p.fields.as_deref(), &c))
+        .await
+        .map(Json)
 }
 
 #[utoipa::path(get, path = "/v1/unused", params(UnusedParams), responses((status = 200)))]
@@ -213,7 +219,7 @@ async fn unused(
     Extension(c): Extension<Caller>,
     Query(p): Query<UnusedParams>,
 ) -> ApiResult<Json<Envelope<Vec<Value>>>> {
-    blocking(move || st.svc.unused(p.days, p.limit, p.include_unknown.unwrap_or(false), &c)).await.map(Json)
+    blocking(move || st.svc.unused(p.days, p.limit, p.include_unknown.unwrap_or(false), p.fields.as_deref(), &c)).await.map(Json)
 }
 
 #[utoipa::path(get, path = "/v1/orphans", params(LimitParams), responses((status = 200)))]
@@ -222,7 +228,7 @@ async fn orphans(
     Extension(c): Extension<Caller>,
     Query(p): Query<LimitParams>,
 ) -> ApiResult<Json<Envelope<Vec<Value>>>> {
-    blocking(move || st.svc.orphans(p.limit, &c)).await.map(Json)
+    blocking(move || st.svc.orphans(p.limit, p.fields.as_deref(), &c)).await.map(Json)
 }
 
 #[utoipa::path(get, path = "/v1/reclaimable", responses((status = 200, description = "Reclaimable items", body = [Reclaimable])))]

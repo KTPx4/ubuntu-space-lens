@@ -1,0 +1,131 @@
+# Decisions
+
+Choices the specification did not fix, or where the implementation differs from
+it. Each was the simplest safe option that met the requirement.
+
+## Environment and tooling
+
+- **D-01 Builds run in a Docker image.** The agent sandbox has `no_new_privs`
+  (no `sudo`/`pkexec`), the host lacks `libwebkit2gtk-4.1-dev` and its apt
+  `cargo` has no clippy/rustfmt. `packaging/docker/Dockerfile.build` (Ubuntu
+  24.04 = Pop!_OS 24.04 base) holds Rust stable, Node 22, pnpm, webkit2gtk dev
+  headers, lintian, hyperfine and Xvfb. Nothing was installed on the host.
+  `make NATIVE=1` builds natively when the tools exist.
+- **D-02 MCP is implemented directly** (newline-delimited JSON-RPC 2.0 on stdio)
+  instead of `rmcp` 3.16. The surface is small (initialize, tools, resources,
+  prompts, ping), it avoids a large async dependency tree in the CLI, and it lets
+  one server support both the handshake revisions (2024-11-05 … 2025-11-25) and
+  the per-request-metadata revision 2026-07-28 (`server/discover`,
+  `resultType`).
+- **D-03 Read-only parsing of `/var/lib/dpkg`.** Reading `status`, `info/*.list`
+  and `dpkg.log*` directly is ~50× faster than spawning `dpkg-query`. Lintian's
+  `uses-dpkg-database-directly` is overridden with this reason. Every change still
+  goes through `apt-get` in the root helper.
+- **D-04 Library lines:** Tauri 2.13 (3.0 is alpha), axum 0.8, utoipa 5.5 (6.0
+  was released days earlier; 5.5 compiles cleanly with axum 0.8 and emits
+  OpenAPI 3.1), rusqlite 0.44 bundled, Svelte 5.61, Vite 8, TypeScript 5.9
+  (TypeScript 7 is the new native compiler; 5.9 is what svelte-check and the
+  Svelte plugin are tested against). All versions were checked with
+  `cargo search`/`cargo info`/`npm view` and by compiling, not from memory.
+- **D-05 No sub-agents.** The user asked for parallel Sonnet sub-agents mid-way;
+  this session had no spawn tool, and the host had 3–4 GB free RAM, so work
+  stayed sequential.
+
+## Scanner and data
+
+- **D-06 Scans run in a child process** (`slens refresh --direct`) started by the
+  daemon, so scan memory (~80–90 MB) is returned to the system and the daemon
+  idles at ~11 MB.
+- **D-07 atime heuristic is automatic.** It is used only when the mount of
+  `/usr/bin` is not `noatime`. This machine mounts `/` with `noatime`, so here
+  last-used comes from the tracker, `recently-used.xbel` and data-folder mtimes.
+- **D-08 Tracker details.** When `/proc/<pid>/exe` is not readable it falls back
+  to an absolute `argv[0]`; scripts run by interpreters (python, perl, node,
+  bash, gjs, …) are matched by their script path; Flatpak apps by the
+  `app-flatpak-<id>` cgroup; snaps by `/snap/<name>/`; AppImages by `$APPIMAGE`;
+  unpackaged apps by their install directory prefix. Running apps count as used
+  at every 30-second flush.
+- **D-09 Orphans follow apt exactly:** roots are manual packages, Essential and
+  protected ones; Depends, Pre-Depends, Recommends and Suggests are followed (apt
+  defaults), all installed alternatives and providers are kept, and versioned
+  kernel packages of the running and the two newest kernels are kept (apt's
+  `VersionedKernelPackages`). On this machine the result equals
+  `apt-get -s autoremove`.
+- **D-10 Shared files** listed by several packages count once, for the first
+  package in name order; directories never count (they are shared).
+- **D-11 `user_data_size`/`cache_size` count only high/medium confidence folders;**
+  low-confidence matches are shown with their size but not added.
+- **D-12 Flatpak runtime ids** are `flatpak:<id>@<branch>`, and refs of the user
+  installation get a `~user` suffix, so ids contain no `/` and stay unique when
+  the same ref is installed system-wide and per user.
+- **D-13 Unpackaged apps** are found from `.desktop` files whose program no package
+  owns, top-level `/opt/*` dirs no package owns, and AppImages / ELF binaries
+  ≥ 1 MiB in `~/.local/bin` and `~/Applications`.
+- **D-14 Extra reclaimable sources:** big `~/.cache/*` entries (≥ 100 MB),
+  developer caches outside `~/.cache` (npm, Cargo, Gradle, pnpm, NuGet, Maven),
+  leftover data of removed Flatpaks/snaps/packages (`~/.var/app/<id>` of an
+  uninstalled app, `~/.config/<pkg>` of a package `dpkg.log` shows as removed),
+  apt orphans, and SpaceLens backups. Unused Flatpak runtimes are one item per
+  installation (the user installation needs no root).
+- **D-15 Defaults:** `unused_days` 90, `large_threshold_mb` 500, `stale_hours` 6,
+  `max_cascade` 15, tracker every 3 s, user-dir refresh every 6 h, update check
+  every 12 h, journal vacuum target 200 MB, backup retention 30 days, AI refresh
+  rate limit 60 s.
+
+## Plans and safety
+
+- **D-16 Approval** is bound to sha256(kind, title, steps), valid 24 h; plans
+  expire after 7 days. Only the GUI (via `gui.key`) and an interactive terminal
+  can approve. MCP clients and API tokens can never get the `approve` scope.
+- **D-17 The newest installed kernel is protected** in addition to the running
+  one, so a bootable fallback always remains.
+- **D-18 All root steps of a plan go to the helper in one call** — one password
+  prompt (`auth_admin_keep`) per plan.
+- **D-19 System Flatpak data:** `flatpak uninstall --system --delete-data` run as
+  root would look in root's home, so for system installs the user's
+  `~/.var/app/<id>` is removed by a separate user-level step instead.
+- **D-20 Unpackaged apps outside `$HOME`** (e.g. `/opt/Postman`) are never deleted
+  by SpaceLens; the plan says to remove them with the tool that installed them.
+- **D-21 Cleanup strategies:** `safe` = low-risk junk only (caches, apt cache,
+  journal, thumbnails, snap revisions, unused runtimes); `balanced` = + orphans,
+  old kernels, trash, leftover data, unused apps (keeping their data);
+  `aggressive` = + data of unused apps and big apps with unknown last use
+  installed more than `unused_days` ago.
+- **D-22 Dry runs never call the root helper** (no password prompt): apt changes
+  were already simulated when the plan was made.
+
+## Packaging
+
+- **D-23 Purge keeps per-user data** (Debian policy forbids maintainer scripts
+  touching home directories). `postrm purge` removes `/etc/slens` and the helper
+  log and prints how to delete user data; `slens reset --yes` does it per user.
+- **D-24 `/etc/slens/protected.list`** is a conffile read only by the root helper,
+  so local protection rules cannot be weakened by a user-writable file.
+- **D-25 `make test`** runs lint, all Rust tests and the GUI unit tests and type
+  check. The destructive tests (real apt purge, GUI click in Xvfb, .deb install)
+  are separate targets that only run in throwaway containers.
+- **D-26 AppImage of the GUI** (optional in the spec) was not built.
+
+## GUI
+
+- **D-27 The GUI talks to the daemon socket, or runs the same axum router
+  in-process** when no daemon is running, so it always opens from the cache.
+- **D-28 Glass without live blur on large surfaces.** The wallpaper is
+  pre-blurred in Rust and painted as the background; live `backdrop-filter` is
+  kept for overlays (drawer, dialogs, toasts). Blurred inset shadows were removed
+  from panels and the Apps table is a flat glass surface: measured scroll p50
+  went from 44–58 ms to 16–25 ms per frame.
+- **D-29 `WEBKIT_DISABLE_DMABUF_RENDERER=1` by default** in `spacelens-gui`
+  (overridable): on this machine it cut first paint from 1.82 s to ~1.0 s.
+- **D-30 Screenshots were rendered in Xvfb** inside the build container from a
+  copy of the real cache (the host session was locked). The approval click in
+  `tests/gui-e2e.sh` is a real XTest click on the Approve button.
+- **D-31 Test hooks** (`SPACELENS_ROUTE`, `SPACELENS_READY_FILE`, `SPACELENS_BENCH`,
+  `SPACELENS_IMPORT_THEME`, `SPACELENS_FLAGS`, `slens dev-fixture`) exist for
+  benchmarks, screenshots and end-to-end tests; none of them can approve or run
+  a plan.
+
+## Extra commands beyond the spec
+
+`slens dirs`, `hide`, `token create|list|revoke`, `trash list|restore|purge`,
+`audit`, `reset`, `setup`, and hidden `completions`, `manpage`, `dev-fixture`.

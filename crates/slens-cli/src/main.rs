@@ -601,22 +601,22 @@ fn run(ctx: &Ctx, cmd: Cmd) -> Result<i32> {
             Ok(0)
         }
         Cmd::Search { q } => {
-            let r = api(svc.search(&q, ctx.g.limit, &caller))?;
+            let r = api(svc.search(&q, ctx.g.limit, ctx.g.fields.as_deref(), &caller))?;
             print_apps(ctx, &serde_json::to_value(&r)?);
             Ok(0)
         }
         Cmd::Top { by, apps_only } => {
-            let r = api(svc.top(&by, ctx.g.limit, apps_only, &caller))?;
+            let r = api(svc.top(&by, ctx.g.limit, apps_only, ctx.g.fields.as_deref(), &caller))?;
             print_apps(ctx, &serde_json::to_value(&r)?);
             Ok(0)
         }
         Cmd::Unused { days, include_unknown } => {
-            let r = api(svc.unused(days, ctx.g.limit, include_unknown, &caller))?;
+            let r = api(svc.unused(days, ctx.g.limit, include_unknown, ctx.g.fields.as_deref(), &caller))?;
             print_apps(ctx, &serde_json::to_value(&r)?);
             Ok(0)
         }
         Cmd::Orphans => {
-            let r = api(svc.orphans(ctx.g.limit, &caller))?;
+            let r = api(svc.orphans(ctx.g.limit, ctx.g.fields.as_deref(), &caller))?;
             print_apps(ctx, &serde_json::to_value(&r)?);
             Ok(0)
         }

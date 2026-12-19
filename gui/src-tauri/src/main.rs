@@ -271,6 +271,12 @@ fn forward_events(app: AppHandle, env: Env, key: String) {
 
 fn main() {
     let started = Instant::now();
+    // WebKitGTK's DMABUF renderer costs ~0.7 s at startup on X11 here (and shows
+    // blank windows on some drivers). Default it off; users can set it to 0.
+    if std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
+        // SAFETY: called first in main, before any other thread exists.
+        unsafe { std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1") };
+    }
     let env = Env::detect(EnvOverrides::default());
     let _ = env.ensure_dirs();
     let key = slens_core::tokens::gui_key(&env).unwrap_or_default();

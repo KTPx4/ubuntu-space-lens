@@ -1,0 +1,161 @@
+# Benchmarks
+
+All numbers were measured on the development machine on 2026-12-19 with the
+release build (lto=fat, codegen-units=1). Nothing here is estimated.
+
+Machine: Pop!_OS 24.04, kernel 7.2.15, 16 threads, 15 GiB RAM (about 3–4 GiB
+free during the runs, other workloads active), ext4 `/` on NVMe mounted
+`noatime`. Package database: 2,430 apt packages, 46 Flatpak refs, 6 snaps,
+19 unpackaged apps; 439,298 package files.
+
+Reproduce: `make bench` (scans + queries + MCP + daemon, `scripts/bench.sh`),
+`scripts/gui-bench.sh <data-dir>` (GUI in Xvfb), `scripts/verify-sizes.sh`
+(sizes vs `du`), `tests/container-e2e.sh` (inotify latency, real uninstall).
+
+## Budget vs measured
+
+| Target (spec §12) | Measured | Verdict |
+|---|---|---|
+| Phase 1 < 1 s | 865 ms on a fresh database; 190–220 ms warm | ✅ |
+| First full scan: record it | 26.8 s (`scope all`: phase 1 0.9 s, sizes 10.6 s, user dirs 7.2 s, update checks incl. network 8.0 s) | recorded |
+| Incremental scan < 2 s | 435 ± 28 ms (`refresh apps`, nothing changed); 1.24 s with user dirs re-measured | ✅ |
+| Cache query (CLI/MCP) < 50 ms | CLI 3.3–16.7 ms incl. process start; MCP 0.8–16.9 ms per read tool | ✅ |
+| Daemon idle RSS < 25 MB | 11.1–11.5 MB with the tracker on | ✅ |
+| Daemon idle CPU ~0 % | 0.067 % of one core over 45 s | ✅ |
+| GUI opens < 1.5 s | first paint 1.0–1.2 s, all data rendered 1.23–1.39 s (host, 3 runs) | ✅ |
+| Scroll 5,000 rows smooth | host: p50 22 ms, p95 27 ms per frame (45 fps median) | ✅ (see notes) |
+| .deb size reasonable | 5.8 MB (installed 19 MB) | ✅ |
+| `snapshot.md` ≤ 4k tokens | 9,812 chars ≈ 2,453 tokens | ✅ |
+| Cache refresh after a package change < 10 s | 2.08 s (container, `apt-get install cowsay` → visible in `slens get`) | ✅ |
+| Sizes within 2 % of `du` (10 packages) | 0.00 % for all 10 apt packages and 3 unpackaged apps | ✅ |
+
+## Scans
+
+First full scan on a fresh database (`slens refresh --scope all --wait --full`):
+
+```json
+{"duration_ms": 26761, "phase1_ms": 865, "sizes_ms": 10634, "dirs_ms": 7170, "updates_ms": 8016, "apps": 2501, "measured": 2501, "files_statted": 439298, "user_dirs": 177, "updates": 404}
+```
+
+`/usr/bin/time` reports max RSS 485 MB for that run; that is the `apt list
+--upgradable` child process. The scanner itself:
+
+| Run | Wall | Max RSS |
+|---|---:|---:|
+| `refresh --scope apps --full` (re-measure all 439k files, warm cache) | 7.33 s | 89 MB |
+| `refresh --scope apps` (incremental) | 0.54 s | 82 MB |
+| `refresh --scope dirs` | 1.37 s | 86 MB |
+
+The daemon runs scans in a child process, so this memory is returned when the
+scan ends and does not count toward the daemon's idle RSS.
+
+hyperfine, 10 runs:
+
+| Command | Mean [ms] | Min [ms] | Max [ms] |
+|:---|---:|---:|---:|
+| `refresh apps (incremental, nothing changed)` | 434.6 ± 27.5 | 364.3 | 455.8 |
+| `refresh dirs (user data re-measured)` | 1238.3 ± 50.1 | 1160.4 | 1311.1 |
+
+Phase-1 breakdown (warm, `SLENS_TIMING=1`): dpkg status + 2,438 `.list` files
+89 ms, dpkg.log* (incl. `.gz`) 11 ms, ownership pass 31 ms, Flatpak 2 ms,
+snap 1 ms, dock favourites (`gsettings`, in parallel) 22 ms, building app
+records 17 ms, DB write 19 ms. Before optimisation phase 1 took 470–1,007 ms;
+replacing a 450k-entry ownership map with a lookup of only the needed paths
+brought it to ~190 ms.
+
+## Queries (hyperfine, 30 runs, process start included)
+
+| Command | Mean [ms] | Min [ms] | Max [ms] |
+|:---|---:|---:|---:|
+| `slens status --json` | 9.3 ± 1.2 | 7.4 | 12.5 |
+| `slens summary --json` | 16.7 ± 1.7 | 14.4 | 20.6 |
+| `slens list --limit 50 --json` | 16.2 ± 0.9 | 14.5 | 18.6 |
+| `slens top --apps-only --limit 10 --json` | 15.9 ± 1.7 | 13.1 | 18.8 |
+| `slens unused --days 90 --json` | 16.7 ± 2.3 | 13.5 | 21.1 |
+| `slens get apt:firefox --json` | 3.8 ± 0.4 | 2.9 | 5.0 |
+| `slens snapshot` | 3.3 ± 0.3 | 2.7 | 4.1 |
+
+## MCP (stdio round trip measured by `tests/mcp_client.py`)
+
+| call | ms | result chars |
+|---|---:|---:|
+| initialize | 2.5 | |
+| get_overview | 2.1 | 9812 |
+| get_status | 3.7 | 982 |
+| top_space_users | 10.2 | 4255 |
+| find_unused | 10.8 | 4387 |
+| list_reclaimable | 1.2 | 10023 |
+| get_app | 0.8 | 1558 |
+| list_apps | 10.1 | 8205 |
+| create_cleanup_plan | 26.2 | 1678 |
+
+## Daemon idle
+
+| metric | value |
+|---|---:|
+| VmRSS after 15 s | 11,464 kB |
+| VmRSS after 60 s | 11,120 kB |
+| CPU over 45 s idle (tracker polling `/proc` every 3 s) | 0.067 % of one core |
+| apps seen by the tracker in that minute | 70 |
+
+## Sizes vs `du`
+
+`scripts/verify-sizes.sh`: apt packages are compared with `du -c` over exactly
+the non-directory paths of their `.list` file; unpackaged apps with `du -sx`.
+
+| App | SpaceLens (bytes) | du (bytes) | Diff |
+|---|---:|---:|---:|
+| apt:google-chrome-stable | 473,927,680 | 473,927,680 | 0.00 % |
+| apt:code | 1,144,762,368 | 1,144,762,368 | 0.00 % |
+| apt:libc6 | 13,762,560 | 13,762,560 | 0.00 % |
+| apt:coreutils | 6,651,904 | 6,651,904 | 0.00 % |
+| apt:python3.12-minimal | 8,105,984 | 8,105,984 | 0.00 % |
+| apt:gcc-13 | 544,768 | 544,768 | 0.00 % |
+| apt:git | 20,869,120 | 20,869,120 | 0.00 % |
+| apt:bash | 1,720,320 | 1,720,320 | 0.00 % |
+| apt:libgtk-3-0t64 | 9,785,344 | 9,785,344 | 0.00 % |
+| apt:docker-ce | 116,445,184 | 116,445,184 | 0.00 % |
+| manual:jetbrainsd | 2,787,966,976 | 2,787,966,976 | 0.00 % |
+| manual:jetbrains-idea | 4,461,416,448 | 4,461,416,448 | 0.00 % |
+| manual:antigravity-ide | 652,132,352 | 652,132,352 | 0.00 % |
+
+Hardlink handling is covered by unit/fixture tests (`util::tests::du_counts_hardlinks_once`,
+fixture `cowsay`/`cowthink`).
+
+## GUI
+
+Startup = process start → first screen painted from cache (`first-paint`) and
+→ all lists loaded (`all-data`), reported by the app itself (`SPACELENS_READY_FILE`).
+
+| Where | first paint | all data |
+|---|---:|---:|
+| Host (X11, GPU, 3 runs) | 1,197 / 1,053 / 998 ms | 1,387 / 1,311 / 1,230 ms |
+| Xvfb, software rendering (5 runs) | 1,208 / 865 / 860 / 851 / 867 ms | 1,423 / 1,040 / 1,047 / 1,022 / 1,060 ms |
+
+Scrolling the Apps list through 5,000 rows (the 2,501 real apps duplicated),
+120 px per frame for 20 s, frame times from `requestAnimationFrame`:
+
+| Build | Where | p50 | p95 | frames in 20 s |
+|---|---|---:|---:|---:|
+| before fix | Xvfb | 44–58 ms | 55–75 ms | 346–436 |
+| before fix | host | 54 ms | 63 ms | 363 |
+| after fix | Xvfb | 16–25 ms | 17–39 ms | 735–1,239 |
+| after fix | host | 22 ms | 27 ms | 894 |
+
+The fix came from an A/B run over CSS feature flags (`scripts/gui-flags-bench.sh`):
+blurred **inset** box-shadows and full-size pseudo-element layers on the scroll
+container repainted on every frame. Glass panels now use outer shadows plus the
+rim/sheen pseudo-elements, and the Apps table is a flat glass surface. Note: the
+host measurements ran while the session was locked, so the compositor may have
+throttled frames; the numbers are an upper bound for the GUI's own cost.
+
+## Package
+
+| Item | Value |
+|---|---|
+| `dist/spacelens_0.1.0_amd64.deb` | 5.8 MB (xz) |
+| Installed size | 19 MB |
+| `slens` | 7.5 MB |
+| `slens-helper` | 0.55 MB |
+| `spacelens-gui` | 10.9 MB |
+| lintian | 0 errors, 0 warnings (one documented override) |
