@@ -52,6 +52,12 @@ Two phases plus optional scopes, all incremental:
    last-used heuristics and the reclaimable scan run.
 4. **Updates scope:** `apt list --upgradable` (LC_ALL=C), `flatpak remote-ls
    --updates` (system + user), `snap refresh --list`, each with a timeout.
+5. **Dev scope (`dev.rs`, also in `all`):** a pruned `read_dir` walk of the
+   dev roots finds dependency/build folders by allow-listed name + marker file
+   in the parent, sizes them with `du`, checks git (`ls-files`, `check-ignore`)
+   and writes `dev_projects` / `dev_artifacts` (schema v2). Deletion is a
+   `dev_clean` plan whose `delete_dev_artifacts` steps re-check every rule
+   (D-45..D-54).
 
 The global fingerprint (mtimes of the package databases and desktop dirs) makes
 every response say `stale` when packages changed since the last scan.

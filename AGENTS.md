@@ -21,6 +21,7 @@ crates/slens-core/     library: everything except the binaries' main()
   src/service.rs       THE API: every CLI command, REST route, MCP tool and GUI call lands here
   src/server.rs        axum router + utoipa OpenAPI + auth (scopes, GUI key, tokens)
   src/actions.rs       open folder, shortcuts (menu/desktop/dock), hide
+  src/dev.rs           dev projects: walker, allow-list, dev_clean plans + their own guard (+ service_dev.rs, server_dev.rs)
   src/testkit.rs       fixture builder for tests (`slens dev-fixture <dir>`)
 crates/slens-cli/      `slens`: CLI (clap), daemon (inotify, scan manager), tracker, MCP stdio server
 crates/slens-helper/   `slens-helper`: root helper (pkexec), depends only on the minimal core subset

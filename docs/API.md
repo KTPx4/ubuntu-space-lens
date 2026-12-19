@@ -119,6 +119,35 @@ executor refuses, and for `snap_data` (`selected: true`, because `snap remove
 (with `purge_data: backup`, data counts 0 until the backup is purged).
 Text fields come from the system: untrusted data.
 
+## Dev projects
+
+Dependency and build folders of developer projects (`node_modules`, `target`,
+`.venv`, `build`, …), found by the `dev` scan scope (`POST /v1/refresh
+{"scope":"dev"}`; `all` includes it). Rules: `docs/DECISIONS.md` D-45..D-54.
+
+| Method | Path | Notes |
+|---|---|---|
+| GET | `/v1/dev/projects` | Query: `q` (path text), `stack`, `min_size`, `sort` (`total`, `default`, `name`, `modified`, `path`), `order`, `hide_active`, `limit`, `refresh` (`never`/`if_stale`/`always`). Returns `DevListing`: `projects_total`, `total_bytes`, `default_bytes`, `by_type`, `roots`, `skipped_roots`, `scan_ms`, `projects[]`. `meta.total` counts the filtered list |
+| GET | `/v1/dev/projects/{id}` | One project by `dp_…` id, `da_…` artifact id or URL-encoded path; its artifacts include `paths[]` (every folder that is deleted) |
+| POST | `/v1/dev/projects/{id}/open` | Show the project (or a single-folder artifact) in the file manager; `dry_run` |
+| POST | `/v1/plans` | `{"kind":"dev_clean","project_ids":[…]}` (their `default_selected` folders) or `{"kind":"dev_clean","artifact_ids":[…]}` (exact folders, medium ones allowed). Folders that are not `deletable` give HTTP 400 |
+
+`DevProject`: `id`, `name`, `path`, `types` (main first), `project_type`,
+`markers`, `total_bytes`, `default_bytes`, `last_modified`, `recent`,
+`in_use_by`, `active`, `git_root`, `artifacts[]`.
+
+`DevArtifact`: `id`, `project_id`, `name`, `path` (`<project>/**/__pycache__`
+for the aggregate), `path_count`, `kind` (`dependencies`, `build`, `cache`,
+`env`), `stack`, `bytes`, `files`, `newest_mtime`, `confidence` (`high`/`medium`),
+`reason`, `regen` (command that recreates it), `deletable`, `blocked`
+(`tracked`, `not_ignored`, `no_git`, `owner`, `in_use`, `git_error`),
+`blocked_detail`, `default_selected` (deletable, high confidence, project not
+active). Paths and names are untrusted text.
+
+The plan has one `delete_dev_artifacts` step per project (`targets[0]` = the
+project, `paths[]` = the folders). Every rule is checked again when it runs;
+a folder that fails is skipped and named in the step message.
+
 ## Real calls
 
 ```sh

@@ -29,6 +29,26 @@ Reproduce: `make bench` (scans + queries + MCP + daemon, `scripts/bench.sh`),
 | Cache refresh after a package change < 10 s | 2.08 s (container, `apt-get install cowsay` → visible in `slens get`) | ✅ |
 | Sizes within 2 % of `du` (10 packages) | 0.00 % for all 10 apt packages and 3 unpackaged apps | ✅ |
 
+## Dev scan
+
+Measured 2026-12-19 22:05 with the **debug** build (`target/debug/slens`, not
+optimised; the release build was not measured) on this host's real `$HOME`,
+read-only, fresh data dir: `/usr/bin/time slens refresh --scope dev --wait
+--direct --json`. Defaults: root `~`, depth 6. Found 19 projects, 29 folders,
+34.5 GiB (21.7 GiB of it the `target` folders of four SpaceLens worktrees),
+573 directories read by the walker.
+
+| Run | Wall | `dev_ms` | Max RSS | Budget |
+|---|---:|---:|---:|---|
+| 1st (page cache cold for the 34.5 GiB being sized) | 7.05 s | 6,996 | 19.5 MB | – |
+| 2nd (warm) | 0.67 s | 631 | 18.4 MB | ≤ 3 s, ≤ 100 MB ✅ |
+| 3rd (warm) | 0.64 s | 608 | 18.9 MB | ≤ 3 s, ≤ 100 MB ✅ |
+
+Reading the cached result (`slens dev list --json`, 20 KB): 0.00–0.01 s, max
+RSS 13.6 MB. Almost all scan time is `du` of the found folders (millions of
+files in `target`); the walk itself reads 573 directories. Another `slens
+daemon` (release, pid 55268) and the installed one were running during the runs.
+
 ## Scans
 
 First full scan on a fresh database (`slens refresh --scope all --wait --full`):

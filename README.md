@@ -129,6 +129,20 @@ descending.
 |---|---|
 | ![Apps, Wallpaper mode](docs/screenshots/apps-wallpaper.png) | ![Apps, Theme mode](docs/screenshots/apps-theme.png) |
 
+### Dev
+
+Developer projects under your home folder and the space their dependency and
+build folders take: Node (`node_modules`, `.next`, `.nuxt`, `.angular`, …),
+Rust and Maven `target`, Gradle `build`/`.gradle`, Python `.venv` and caches,
+.NET `obj`/`bin`, PHP `vendor`, Flutter `build`/`.dart_tool`, CMake `build`.
+One row per project (path, type, total, last modified, active) that expands
+into its folders; filter and sort like Apps; Open folder; Remove selected
+creates a plan you approve. Folders git tracks, folders owned by root,
+folders in use and generic names without a `.gitignore` entry are never
+deleted; projects changed in the last 24 h start unselected. CLI:
+`slens dev list`, `slens dev clean <project>`. Rules: `docs/DECISIONS.md`
+D-45..D-54. (No screenshot yet.)
+
 ### App details
 
 Sizes, version, source, install date and last use with their sources, the

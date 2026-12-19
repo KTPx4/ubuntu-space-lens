@@ -190,6 +190,86 @@ it. Each was the simplest safe option that met the requirement.
   (snap data, low confidence, protected) and the kinds to `en`/`vi` keys
   (`uninstall.note.*`, `uninstall.kind.*`).
 
+## Dev projects
+
+- **D-45 A dev folder is found by name AND marker.** A folder is an artifact
+  only when its name is on the allow-list for a marker file in its parent
+  (`node_modules`, `.next`, `.nuxt`, `.angular`, `.svelte-kit`, `.turbo`,
+  `.parcel-cache` next to `package.json`; `target` next to `Cargo.toml` or
+  `pom.xml`; `build`/`.gradle` next to `build.gradle*`/`settings.gradle*`;
+  `build`/`.dart_tool` next to `pubspec.yaml`; `.venv`/`venv` with `pyvenv.cfg`
+  inside, `.tox`, `.pytest_cache`, `.mypy_cache`, `.ruff_cache` next to
+  `pyproject.toml`/`requirements*.txt`/`setup.py`/`setup.cfg`/`Pipfile`; `obj`
+  next to `*.csproj`/`*.fsproj`/`*.vbproj`). `__pycache__` anywhere inside a
+  Python project is one aggregated artifact per project. The project type comes
+  from the same markers (`spring-boot` from the pom/gradle text, `android` from
+  `com.android`, `flutter` vs `dart` from `pubspec.yaml`). Go `vendor` (with
+  `go.mod`) is never listed: it is committed source.
+- **D-46 Generic names are medium confidence and need git proof.** `build`,
+  `dist` (Node), `build`/`cmake-build-*` (CMake), `bin` (only with a .NET
+  project file, not a `.sln` alone) and `vendor` (PHP, not with `go.mod`) are
+  `medium`. A `node_modules` with no lockfile next to it and no package-manager
+  state inside (`.package-lock.json`, `.modules.yaml`, `.yarn-integrity`,
+  `.yarn-state.yml`) is also `medium`: it may be a copied or vendored tree.
+  `CACHEDIR.TAG` inside makes a generic folder `high`. A medium folder is
+  deletable only inside a git repository AND when `git check-ignore` says it
+  is ignored; otherwise it is listed with `blocked: no_git` or `not_ignored`.
+  Medium folders are never selected by default.
+- **D-47 Tracked = source.** Any folder in which `git ls-files` finds a file is
+  `blocked: tracked`, whatever its name. git runs with `GIT_OPTIONAL_LOCKS=0`,
+  `core.fsmonitor=false` and the caller's `GIT_DIR`/`GIT_WORK_TREE` removed;
+  one call per repository per scan. A git error blocks the folders of that repo
+  (`git_error`), it never unblocks them.
+- **D-48 The walker is pruned and read-only.** `read_dir` plus dirent file
+  types (no `stat` per file); symlinks are never followed; hidden folders,
+  `~/snap`, `node_modules`, `__pycache__`, `site-packages`, `dev_exclude`
+  entries and other filesystems are not entered; a folder with `pyvenv.cfg`,
+  `CACHEDIR.TAG` or a packaged-app file (`chrome-sandbox`, `resources.pak`,
+  `icudtl.dat`, `app.asar`, `node_modules.asar`, `product-info.json`) is not
+  entered, so an Electron app or JetBrains IDE unpacked in `~/Downloads` is not
+  a project. A found artifact is sized with `util::du` and not walked further.
+  A mount point counts as another filesystem only when its `st_dev` differs from
+  its root's: on this host `~/Documents` is a bind mount of the same disk and
+  must be walked. Defaults: `dev_roots = ["~"]`, `dev_max_depth = 6`,
+  `dev_exclude = []`; roots outside `$HOME` are ignored (listed in
+  `skipped_roots`). `$HOME` itself is never a project.
+- **D-49 Scan in the scan child, cache first.** `Scope::Dev` runs in the same
+  `slens refresh --direct` child as the other scopes (`all` includes it), so
+  its memory is returned when it ends. Results go to `dev_projects` and
+  `dev_artifacts` (schema v2; v1 databases migrate in place). The daemon
+  rescans every `dev_refresh_hours` (24, 0 = only on request), with no inotify.
+  The cache is `stale` after that time or when `dev_roots`, `dev_exclude` or
+  `dev_max_depth` changed since the scan (hash in `meta.dev_cfg`).
+- **D-50 Active projects are not selected.** At read time a project is
+  `recent` when the newest mtime of the folder, its top-level entries (artifacts
+  excluded), `.git/index` and its artifacts is less than 24 h old, and `in_use`
+  when a process of this user has its cwd inside (`/proc/*/cwd`). `active` =
+  either. Nothing of an active project is `default_selected`, and a folder with
+  a process cwd or executable inside is `blocked: in_use`.
+- **D-51 Own step, own guard: `delete_dev_artifacts`.** Dev deletions are a new
+  plan kind `dev_clean` with steps `delete_dev_artifacts` (user level, never
+  root). `executor::check_user_path` is not used and not loosened: it refuses
+  `~/Documents`, where the owner's projects are. The step is a plan like any
+  other (content hash, human-only approval, 24 h approval TTL).
+- **D-52 Everything is checked again at execution.** For every folder, right
+  before `remove_dir_all`: absolute, normalized, UTF-8 path; not a symlink and
+  no symlink on the way (`canonicalize` equals the path); inside `$HOME`, inside
+  a configured dev root, no hidden folder between `$HOME` and it, not excluded;
+  directly inside the project (`__pycache__`: anywhere inside, only `.pyc`/`.pyo`
+  files); the allow-list rule for the project's current markers; the git checks
+  of D-46/D-47; no mount point inside; no process inside; every folder inside
+  owned by this user and on the same filesystem. A failing folder is skipped and
+  reported, the others in the step still run. Folders inside without owner
+  write permission get `u+rwx` first (Go module caches, read-only npm packages).
+- **D-53 Root-owned artifacts are reported, never deleted.** A folder owned by
+  another uid (typically a Docker build as root) is `blocked: owner` at scan
+  time and refused at plan time; there is no pkexec path for it.
+- **D-54 Dev data is not added to Overview or reclaimable.** Global caches
+  (`~/.npm`, `~/.cargo`, `~/.m2`, Gradle, pnpm) stay `dev_cache` items in
+  Cleanup; the dev walker never enters hidden folders, so nothing is counted
+  twice. Folder text from the scan is English in CLI/MCP/API (`reason`, `regen`);
+  the GUI translates kinds and blocked reasons, not `reason`.
+
 ## Extra commands beyond the spec
 
 `slens dirs`, `hide`, `token create|list|revoke`, `trash list|restore|purge`,
