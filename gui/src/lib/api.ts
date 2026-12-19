@@ -29,6 +29,7 @@ export interface Boot {
   bench: string | null;
   home: string;
   import_theme_text: string | null;
+  flags: string | null;
 }
 
 export const boot = () => invoke<Boot>('boot');

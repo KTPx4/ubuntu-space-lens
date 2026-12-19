@@ -118,7 +118,7 @@
     <span class="faint small">{t('apps.count', { n: filtered.length, total: source5k.length })}</span>
   </div>
 
-  <div class="glass table">
+  <div class="glass flat table">
     <div class="thead cols">
       <span>{t('apps.col.name')}</span><span>{t('apps.col.tags')}</span><span class="num">{t('apps.col.size')}</span>
       <span class="num">{t('apps.col.data')}</span><span>{t('apps.col.installed')}</span><span>{t('apps.col.last_used')}</span><span>{t('apps.col.update')}</span>

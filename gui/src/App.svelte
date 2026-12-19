@@ -35,6 +35,9 @@
     (async () => {
       try {
         ui.boot = await boot();
+        for (const f of (ui.boot.flags ?? '').split(/\s+/).filter((x) => /^[a-z-]{1,24}$/.test(x))) {
+          document.documentElement.classList.add(`f-${f}`);
+        }
         const r = ui.boot.route ?? '';
         if (r.startsWith('drawer:')) {
           ui.route = 'apps';

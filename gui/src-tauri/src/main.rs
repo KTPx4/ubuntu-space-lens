@@ -31,6 +31,8 @@ struct Boot {
     home: String,
     /// Test hook: theme JSON to run through the import flow (SPACELENS_IMPORT_THEME=<file>).
     import_theme_text: Option<String>,
+    /// Space-separated CSS feature flags (SPACELENS_FLAGS), used by benchmarks.
+    flags: Option<String>,
 }
 
 fn timeout_for(method: &str, path: &str) -> Duration {
@@ -126,6 +128,7 @@ fn boot(state: State<'_, Backend>) -> Boot {
         bench: arg("bench"),
         home: state.env.home.to_string_lossy().into_owned(),
         import_theme_text: arg("import_theme").and_then(|p| std::fs::read_to_string(p).ok()).filter(|t| t.len() <= 64 * 1024),
+        flags: arg("flags"),
     }
 }
 

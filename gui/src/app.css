@@ -51,7 +51,6 @@ body {
     radial-gradient(45% 55% at 85% 25%, var(--bg-gradient-2), transparent 70%),
     radial-gradient(50% 60% at 55% 95%, var(--bg-gradient-3), transparent 70%),
     var(--bg);
-  filter: saturate(1.1);
 }
 .backdrop.wall {
   background-size: cover;
@@ -69,26 +68,36 @@ body {
   z-index: -1;
   pointer-events: none;
   opacity: var(--noise);
-  mix-blend-mode: overlay;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
 }
 
 /* ---------- Glass ---------- */
-/* Only top-level surfaces use backdrop-filter (stacked blurs are expensive). */
+/* Static surfaces sit on a background that is already blurred (pre-blurred
+   wallpaper or smooth aurora gradients), so they need no live backdrop-filter.
+   Live blur is reserved for overlays (drawer, modal, toast), where content moves
+   underneath. This keeps scrolling smooth even with software rendering. */
 .glass {
   position: relative;
   background: var(--glass-bg);
-  -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
-  backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
   border-radius: var(--radius);
   border: 1px solid var(--glass-border);
+  /* Outer shadows only: blurred inset shadows repaint on every scroll frame
+     (measured: p95 75 ms -> 17 ms per frame, see docs/BENCHMARKS.md). The top
+     highlight and inner light come from ::before / ::after instead. */
   box-shadow:
-    inset 0 1px 0 0 var(--glass-highlight),
-    inset 0 -1px 1px 0 color-mix(in srgb, var(--glass-shadow) 40%, transparent),
-    inset 0 0 24px 0 color-mix(in srgb, var(--glass-highlight) 12%, transparent),
     0 18px 50px -18px color-mix(in srgb, var(--glass-shadow) calc(var(--shadow-strength) * 100%), transparent),
     0 2px 8px color-mix(in srgb, var(--glass-shadow) calc(var(--shadow-strength) * 40%), transparent);
   isolation: isolate;
+}
+/* Large scrolling surfaces: no full-size pseudo layers above the background. */
+.glass.flat::before,
+.glass.flat::after {
+  display: none;
+}
+.glass.flat {
+  /* Even a 1px inset shadow on the scroll container costs ~8 ms per frame. */
+  box-shadow: 0 18px 50px -18px color-mix(in srgb, var(--glass-shadow) calc(var(--shadow-strength) * 100%), transparent);
+  border-top-color: color-mix(in srgb, var(--glass-highlight) 70%, transparent);
 }
 /* Gradient rim highlight. */
 .glass::before {
@@ -129,7 +138,9 @@ body {
 /* Overlays (drawer, modal, toast) must stay readable even where
    backdrop-filter is unavailable (software rendering): use a denser fill. */
 .glass.overlay {
-  background: color-mix(in srgb, var(--bg) 80%, transparent);
+  background: color-mix(in srgb, var(--bg) 78%, transparent);
+  -webkit-backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
+  backdrop-filter: blur(var(--blur)) saturate(var(--saturate));
 }
 .panel {
   background: var(--glass-bg-strong);
@@ -440,4 +451,27 @@ input[type='radio'] {
 :root.reduced * {
   transition-duration: 0ms !important;
   animation-duration: 0ms !important;
+}
+
+/* Feature flags for performance experiments (SPACELENS_FLAGS="no-sheen ..."). */
+.f-no-sheen .glass::after,
+.f-no-rim .glass::before {
+  display: none;
+}
+.f-no-noise .noise,
+.f-no-backdrop .backdrop,
+.f-no-backdrop .backdrop-tint {
+  display: none;
+}
+.f-no-shadow .glass {
+  box-shadow: none;
+}
+.f-no-contain .vlist,
+.f-no-contain .window {
+  contain: none !important;
+  will-change: auto !important;
+}
+.f-no-chips .chip {
+  background: none;
+  border-color: transparent;
 }
