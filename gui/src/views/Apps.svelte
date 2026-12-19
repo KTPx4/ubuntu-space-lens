@@ -230,6 +230,10 @@
     flex-wrap: wrap;
     margin: -6px 4px 0;
   }
+  .sortchips select {
+    padding: 2px 8px;
+    font-size: 12px;
+  }
   .sortchip {
     display: inline-flex;
     gap: 4px;
