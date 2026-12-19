@@ -662,7 +662,7 @@ impl Service {
                     ),
                 );
                 drop(store);
-                if !dry_run {
+                if !dry_run && done.kind != PlanKind::Stop {
                     let _ = self.refresh(
                         &RefreshRequest { scope: Some("all".into()), wait: Some(false), full: None },
                         &Caller::new("daemon", &[Scope::Read]),

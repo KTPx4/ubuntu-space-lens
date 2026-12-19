@@ -96,5 +96,8 @@ md "| CPU over 45 s idle | ${cpu} % of one core |"
 md "| apps seen by tracker | ${seen} |"
 md ""
 wait || true
+echo "== RAM view"
+md "### RAM view (scripts/bench-ram.sh)"
+SLENS_BIN="$S" "$ROOT/scripts/bench-ram.sh" "$SLENS_DATA_DIR" >> "$R"
 echo "results in $R"
 cat "$R"

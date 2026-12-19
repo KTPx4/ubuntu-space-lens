@@ -7,7 +7,9 @@ mod doctor;
 mod integrate;
 mod mcp;
 mod mcp_dev;
+mod mcp_ram;
 mod output;
+mod ram_cmd;
 mod tracker;
 
 use anyhow::{Context, Result};
@@ -78,6 +80,11 @@ struct Global {
 enum Cmd {
     /// Cache freshness, scan times, daemon and tracker state.
     Status,
+    /// Live RAM use (apps, processes, units) and stop plans.
+    Ram {
+        #[command(subcommand)]
+        cmd: Option<ram_cmd::RamCmd>,
+    },
     /// Totals: disk, apps per source, reclaimable, orphans, unused.
     Summary,
     /// Print the AI snapshot (snapshot.md or snapshot.json).
@@ -715,6 +722,7 @@ fn run(ctx: &Ctx, cmd: Cmd) -> Result<i32> {
         }
         Cmd::Refresh(a) | Cmd::Scan(a) => refresh(ctx, &svc, &caller, a),
         Cmd::Dev { cmd } => dev_cmd::run(ctx, &svc, &caller, cmd),
+        Cmd::Ram { cmd } => ram_cmd::run(ctx, &svc, &caller, cmd),
         Cmd::Plan { cmd } => plan_cmd(ctx, &svc, &caller, cmd),
         Cmd::Uninstall { ids, purge_data, full, select, dry_run } => {
             let mut u = UninstallRequest { app_ids: ids, purge_data, autoremove: Some(true), ..Default::default() };

@@ -18,7 +18,8 @@
       onchange?.(p);
       if (kind === 'execute') {
         const r = p.result;
-        toast(t('plans.result', { measured: bytes(r?.freed_bytes_measured ?? 0), df: bytes(r?.freed_bytes_df ?? 0) }), r?.ok ? 'ok' : 'err');
+        const msg = plan.kind === 'stop' ? (r?.steps ?? []).map((x: any) => x.message).join('; ') : t('plans.result', { measured: bytes(r?.freed_bytes_measured ?? 0), df: bytes(r?.freed_bytes_df ?? 0) });
+        toast(msg, r?.ok ? 'ok' : 'err');
         await Promise.allSettled([loadSummary(), loadReclaim(), loadApps()]);
       }
       await loadPlans();
@@ -74,7 +75,7 @@
 
   {#if plan.result}
     <div class="result panel">
-      <b>{t('plans.result', { measured: bytes(plan.result.freed_bytes_measured), df: bytes(plan.result.freed_bytes_df) })}</b>
+      {#if plan.kind !== 'stop'}<b>{t('plans.result', { measured: bytes(plan.result.freed_bytes_measured), df: bytes(plan.result.freed_bytes_df) })}</b>{/if}
       {#each plan.result.steps as r}
         <div class="small {r.ok ? '' : 'bad'}">{r.id}. {r.ok ? '✓' : '✗'} {r.message} · {bytes(r.freed_bytes)}</div>
       {/each}

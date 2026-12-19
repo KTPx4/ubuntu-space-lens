@@ -502,7 +502,9 @@ async fn backups(State(st): State<AppState>) -> Json<Value> {
 pub struct ApiDoc;
 
 pub fn openapi_json() -> String {
-    ApiDoc::openapi().merge_from(crate::server_dev::DevApi::openapi()).to_pretty_json().unwrap_or_default()
+    let mut doc = ApiDoc::openapi().merge_from(crate::server_dev::DevApi::openapi());
+    doc.merge(crate::ram::http::RamApi::openapi());
+    doc.to_pretty_json().unwrap_or_default()
 }
 
 pub fn router(st: AppState) -> Router {
@@ -538,6 +540,7 @@ pub fn router(st: AppState) -> Router {
         .route("/v1/tokens/{name}", axum::routing::delete(token_revoke))
         .route("/v1/audit", get(audit))
         .route("/v1/backups", get(backups))
+        .merge(crate::ram::http::routes())
         .route("/openapi.json", get(|| async { ([(header::CONTENT_TYPE, "application/json")], openapi_json()) }))
         .merge(crate::server_dev::routes())
         .layer(middleware::from_fn_with_state(st.clone(), auth))

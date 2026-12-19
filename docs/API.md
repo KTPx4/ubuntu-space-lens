@@ -148,6 +148,43 @@ The plan has one `delete_dev_artifacts` step per project (`targets[0]` = the
 project, `paths[]` = the folders). Every rule is checked again when it runs;
 a folder that fails is skipped and named in the step message.
 
+## RAM view
+
+`GET /v1/ram?view=groups|processes|units|totals|all&limit=100&group=<id>`
+(read scope) returns a live sample, never cached (D-55..D-59). `POST
+/v1/ram/stop` (propose scope) with `{"groups":[…], "pids":[…], "units":[…],
+"force":false}` returns a pending `kind: "stop"` plan; approve and execute it
+like any plan within 5 minutes (D-60..D-63). Protected targets give 422 with
+`reasons`.
+
+| Field | Notes |
+|---|---|
+| `totals.used_bytes` | `MemTotal - MemAvailable`; `used_percent`, `available_bytes`, `cached_bytes`, `swap_used_bytes`, `swap_total_bytes` |
+| `totals.pressure` | PSI averages and `level` (`none`/`low`/`medium`/`high`); null without PSI |
+| `groups[]` | `id` (`app:<app id>`, `unit:<unit family>`, `proc:<name>`), `kind`, `name`, `rss_bytes` (approx), `processes`, `cpu_percent` (since the previous call; null on the first), `units`, `stop_via` (`unit`/`flatpak`/`signal`, null = protected), `protected_reason`, `idle_seconds` |
+| `processes[]` | `pid`, `starttime`, `name`, `exe`, `uid`, `rss_bytes`, `cpu_percent`, `group`, `unit`, `manager`, `protected`, `protected_reason` |
+| `units[]` | `name` (raw, systemd escaping kept), `label`, `manager` (`system`/`user`), `memory_bytes` (cgroup `memory.current`, includes page cache), `processes`, `protected` |
+| `*_other` | `{count, bytes}` of everything after `limit` |
+| `suggestions[]` | Big idle stoppable groups (≥ 300 MiB, no CPU for ≥ 10 min) |
+| `sample_ms` | Server time for this sample |
+
+Real call on this host (debug build, `--limit 2`, trimmed to two groups):
+
+```json
+{"as_of":"2026-12-19T16:27:46Z","counts":{"groups":92,"kernel_threads":259,"processes":282,"units":0},
+ "groups":[{"id":"app:apt:google-chrome-stable","kind":"app","name":"Google Chrome","app_id":"apt:google-chrome-stable","processes":20,"rss_bytes":2804617216,"cpu_percent":null,"stop_via":"unit","protected":false,"protected_reason":null,"idle_seconds":null,"units":["app-com.google.Chrome-219199.scope","app-gnome-google\\x2dchrome-219199.scope"]},
+           {"id":"unit:kirocrew-rt","kind":"unit","name":"kirocrew-rt","app_id":null,"processes":26,"rss_bytes":2442735616,"cpu_percent":null,"stop_via":null,"protected":true,"protected_reason":"slens is a protected system or session process ('slens')","idle_seconds":null,"units":["kirocrew-rt-355125ea949e4f68.scope","…"]}],
+ "groups_other":{"count":90,"bytes":8867155968},
+ "totals":{"total_bytes":16432619520,"available_bytes":4714082304,"used_bytes":11718537216,"used_percent":71.3,"free_bytes":1215373312,"cached_bytes":5801615360,"shmem_bytes":1463422976,"swap_total_bytes":16432230400,"swap_used_bytes":3853783040,"pressure":{"some_avg10":0.0,"some_avg60":0.01,"some_avg300":0.0,"full_avg10":0.0,"full_avg60":0.01,"full_avg300":0.0,"level":"none"}},
+ "notes":["rss_bytes is approximate: shared pages count in every process that maps them, so sums over-count. totals.used_bytes is the real total."],
+ "sample_ms":44.77}
+```
+
+Plan steps of a stop plan: `stop_user_units` / `kill_user_units` (targets: unit
+names), `flatpak_kill` (app ids), `stop_processes` / `kill_processes`
+(targets: `pid:starttime:exe`), `stop_system_units` (root helper). `est_bytes`
+is resident memory, not disk space.
+
 ## Real calls
 
 ```sh

@@ -245,6 +245,8 @@ pub enum PlanKind {
     Uninstall,
     Update,
     DevClean,
+    /// Stop apps, processes or units (RAM view; short TTL, see `ram::stop`).
+    Stop,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Eq, Debug, ToSchema)]
@@ -299,6 +301,18 @@ pub enum StepAction {
     RemoveShortcuts,
     /// Delete dependency/build folders of dev projects (own guard in `dev.rs`, re-checked at execution).
     DeleteDevArtifacts,
+    /// SIGTERM to processes bound to `pid:starttime:exe` (RAM view).
+    StopProcesses,
+    /// SIGKILL, only as a separate "force" plan.
+    KillProcesses,
+    /// `systemctl --user stop` of user units.
+    StopUserUnits,
+    /// `systemctl --user kill --signal=SIGKILL` of user units.
+    KillUserUnits,
+    /// `flatpak kill <app id>`.
+    FlatpakKill,
+    /// `systemctl stop` of system services through the root helper.
+    StopSystemUnits,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug, ToSchema)]

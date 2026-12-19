@@ -9,7 +9,7 @@ use slens_core::dpkg;
 use slens_core::ops::{
     AptSim, HELPER_MAX_INPUT, HELPER_MAX_TARGETS, HELPER_PROTOCOL, HelperOp, HelperRequest, HelperResponse, OpResult, parse_apt_sim, tail,
 };
-use slens_core::protected::{ProtectCtx, kernel_pkg_release};
+use slens_core::protected::{ProtectCtx, is_valid_system_unit, kernel_pkg_release, unit_reason};
 use slens_core::sanitize::{is_valid_deb_name, is_valid_flatpak_ref, is_valid_snap_name};
 use std::io::{Read, Write};
 use std::process::{Command, Stdio};
@@ -18,6 +18,7 @@ const APT_GET: &str = "/usr/bin/apt-get";
 const FLATPAK: &str = "/usr/bin/flatpak";
 const SNAP: &str = "/usr/bin/snap";
 const JOURNALCTL: &str = "/usr/bin/journalctl";
+const SYSTEMCTL: &str = "/usr/bin/systemctl";
 const EXTRA_PROTECTED: &str = "/etc/slens/protected.list";
 const LOG: &str = "/var/log/slens-helper.log";
 const TAIL: usize = 4000;
@@ -281,6 +282,27 @@ fn handle(ctx: &ProtectCtx, op: &HelperOp, dry_run: bool) -> OpResult {
                 };
             }
             result_from(op, run(SNAP, &a), vec![])
+        }
+        HelperOp::SystemdStop { units } => {
+            if let Err(r) = check_targets(op, units, is_valid_system_unit) {
+                return *r;
+            }
+            for u in units {
+                if let Some(why) = unit_reason(u, &ctx.extra) {
+                    return refused(op, why);
+                }
+            }
+            let mut a = s(&["stop", "--no-ask-password", "--"]);
+            a.extend(units.iter().cloned());
+            if dry_run {
+                return OpResult {
+                    op: op.name().into(),
+                    ok: true,
+                    stdout_tail: format!("would run systemctl {}", a.join(" ")),
+                    ..Default::default()
+                };
+            }
+            result_from(op, run(SYSTEMCTL, &a), vec![])
         }
         HelperOp::SnapRefresh { names } => {
             let mut a = s(&["refresh"]);
