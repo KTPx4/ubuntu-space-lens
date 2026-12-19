@@ -126,6 +126,7 @@ fn probe_for(env: &Env, cfg: &Config, s: &PlanStep) -> Probe {
         StepAction::DeletePaths | StepAction::BackupPaths | StepAction::CleanUserCache | StepAction::EmptyTrash => {
             Probe::Dirs(s.paths.iter().map(|p| PathBuf::from(&p.path)).collect())
         }
+        StepAction::DeleteDevArtifacts => Probe::Dirs(s.paths.iter().map(|p| PathBuf::from(&p.path)).collect()),
         _ => Probe::Files(Vec::new()),
     }
 }
@@ -326,6 +327,7 @@ fn run_user_step(env: &Env, plan: &Plan, s: &PlanStep, dry_run: bool, backup_dir
                 }
             }
         }
+        StepAction::DeleteDevArtifacts => return crate::dev::run_step(env, s, dry_run),
         _ => {}
     }
     if dry_run {

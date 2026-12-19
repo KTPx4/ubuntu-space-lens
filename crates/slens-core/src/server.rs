@@ -35,7 +35,7 @@ impl IntoResponse for ApiError {
     }
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> ApiResult<T> + Send + 'static) -> ApiResult<T> {
+pub(crate) async fn blocking<T: Send + 'static>(f: impl FnOnce() -> ApiResult<T> + Send + 'static) -> ApiResult<T> {
     let r = tokio::task::spawn_blocking(f).await.map_err(|e| ApiError::new(500, format!("task failed: {e}")))?;
     trim_heap();
     r
@@ -502,7 +502,7 @@ async fn backups(State(st): State<AppState>) -> Json<Value> {
 pub struct ApiDoc;
 
 pub fn openapi_json() -> String {
-    ApiDoc::openapi().to_pretty_json().unwrap_or_default()
+    ApiDoc::openapi().merge_from(crate::server_dev::DevApi::openapi()).to_pretty_json().unwrap_or_default()
 }
 
 pub fn router(st: AppState) -> Router {
@@ -539,6 +539,7 @@ pub fn router(st: AppState) -> Router {
         .route("/v1/audit", get(audit))
         .route("/v1/backups", get(backups))
         .route("/openapi.json", get(|| async { ([(header::CONTENT_TYPE, "application/json")], openapi_json()) }))
+        .merge(crate::server_dev::routes())
         .layer(middleware::from_fn_with_state(st.clone(), auth))
         .layer(axum::extract::DefaultBodyLimit::max(256 * 1024))
         .with_state(st)

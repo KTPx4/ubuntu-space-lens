@@ -42,6 +42,8 @@ pub enum Scope {
     Dirs,
     Updates,
     All,
+    /// Dev projects only (`dev.rs`); `all` includes it.
+    Dev,
 }
 
 impl Scope {
@@ -51,6 +53,7 @@ impl Scope {
             "dirs" => Scope::Dirs,
             "updates" => Scope::Updates,
             "all" => Scope::All,
+            "dev" => Scope::Dev,
             _ => return None,
         })
     }
@@ -60,6 +63,7 @@ impl Scope {
             Scope::Dirs => "dirs",
             Scope::Updates => "updates",
             Scope::All => "all",
+            Scope::Dev => "dev",
         }
     }
 }
@@ -81,6 +85,11 @@ pub struct ScanReport {
     pub updates: usize,
     pub reclaimable_bytes: u64,
     pub files_statted: u64,
+    pub dev_ms: u64,
+    pub dev_projects: usize,
+    pub dev_bytes: u64,
+    /// Directories read by the dev walker.
+    pub dev_dirs: u64,
 }
 
 pub struct ScanOptions<'a> {
@@ -750,9 +759,10 @@ pub fn run(env: &Env, cfg: &Config, opts: &ScanOptions) -> Result<ScanReport> {
     let mut report = ScanReport { scope: opts.scope.as_str().into(), ..Default::default() };
     let prev: HashMap<String, App> = store.load_apps()?.into_iter().map(|a| (a.id.clone(), a)).collect();
     let first_run = prev.is_empty();
-    let do_dirs = matches!(opts.scope, Scope::Dirs | Scope::All) || store.meta_get("dirs_at").is_none();
+    let dev_only = opts.scope == Scope::Dev;
+    let do_dirs = !dev_only && (matches!(opts.scope, Scope::Dirs | Scope::All) || store.meta_get("dirs_at").is_none());
     let do_updates = matches!(opts.scope, Scope::Updates | Scope::All);
-    let do_apps = !matches!(opts.scope, Scope::Updates) || first_run;
+    let do_apps = !dev_only && (!matches!(opts.scope, Scope::Updates) || first_run);
 
     if do_apps || do_dirs {
         progress(&Progress { phase: "metadata".into(), done: 0, total: 1, message: "Reading package databases".into() });
@@ -877,6 +887,9 @@ pub fn run(env: &Env, cfg: &Config, opts: &ScanOptions) -> Result<ScanReport> {
         store.meta_set("updates_at", &now().to_string())?;
         report.updates_ms = t4.elapsed().as_millis() as u64;
         progress(&Progress { phase: "updates".into(), done: 1, total: 1, message: format!("{} updates", ups.len()) });
+    }
+    if matches!(opts.scope, Scope::Dev | Scope::All) {
+        crate::dev::scan_into(env, cfg, &mut store, progress, &mut report)?;
     }
 
     report.duration_ms = t0.elapsed().as_millis() as u64;

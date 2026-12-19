@@ -2,9 +2,11 @@
 //! daemon, REST server, MCP server, integration helpers.
 
 mod daemon;
+mod dev_cmd;
 mod doctor;
 mod integrate;
 mod mcp;
+mod mcp_dev;
 mod output;
 mod tracker;
 
@@ -243,6 +245,11 @@ enum Cmd {
     /// Build a fake system root for tests and demos (never touches the real system).
     #[command(hide = true)]
     DevFixture { dir: PathBuf },
+    /// Dev projects: dependency and build folders (node_modules, target, .venv, build, ...).
+    Dev {
+        #[command(subcommand)]
+        cmd: dev_cmd::DevCmd,
+    },
     /// Delete this user's SpaceLens data, config and cache (before uninstalling).
     Reset {
         /// Do it without asking.
@@ -283,7 +290,7 @@ struct ListArgs {
 
 #[derive(Args, Clone)]
 struct RefreshArgs {
-    #[arg(long, default_value = "apps", value_parser = ["apps", "dirs", "updates", "all"])]
+    #[arg(long, default_value = "apps", value_parser = ["apps", "dirs", "updates", "dev", "all"])]
     scope: String,
     /// Wait until the scan finishes.
     #[arg(long)]
@@ -707,6 +714,7 @@ fn run(ctx: &Ctx, cmd: Cmd) -> Result<i32> {
             Ok(0)
         }
         Cmd::Refresh(a) | Cmd::Scan(a) => refresh(ctx, &svc, &caller, a),
+        Cmd::Dev { cmd } => dev_cmd::run(ctx, &svc, &caller, cmd),
         Cmd::Plan { cmd } => plan_cmd(ctx, &svc, &caller, cmd),
         Cmd::Uninstall { ids, purge_data, full, select, dry_run } => {
             let mut u = UninstallRequest { app_ids: ids, purge_data, autoremove: Some(true), ..Default::default() };

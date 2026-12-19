@@ -94,12 +94,14 @@ Every response is `{ "meta": {…}, "data": … }`. `meta` always has `as_of`,
 | `list_reclaimable` | `slens reclaimable` | Caches, journal, old kernels, snap revisions, unused Flatpak runtimes, trash, leftovers | – |
 | `list_user_dirs` | `slens dirs` | Biggest dirs under `~/.config`, `~/.cache`, … and their owner | `limit` |
 | `check_updates` | `slens updates` | Cached update list | – |
-| `refresh` | `slens refresh --scope …` | The only way to rescan (incremental, rate limited) | `scope`: `apps`/`dirs`/`updates`/`all`, `wait` |
+| `refresh` | `slens refresh --scope …` | The only way to rescan (incremental, rate limited) | `scope`: `apps`/`dirs`/`updates`/`dev`/`all`, `wait` |
 | `create_cleanup_plan` | `slens plan create cleanup` | Free N bytes | `target_bytes`, `strategy`, `app_ids`, `reclaim_ids` |
 | `create_uninstall_plan` | `slens plan create uninstall` | Remove apps completely | `app_ids`, `purge_data`: `none`/`backup`/`delete`, `full`, `select` (item ids). With `full: true` the plan lists `related_items` (dependencies only this app pulled in, data in `~/.config`, `~/.local/share`, `~/.cache`, `~/.var/app`); user data is off unless its id is in `select` |
 | `create_update_plan` | `slens plan create update` | Update apps | `app_ids` or `all` |
 | `get_plan` / `list_plans` | `slens plan show/list` | Plan status and results | `plan_id` |
 | `execute_plan` | `slens plan apply <id>` | Run an **approved** plan | `plan_id`, `dry_run` |
+| `list_dev_projects` | `slens dev list` | Dev projects and their dependency/build folders (`node_modules`, `target`, `.venv`, `build`, …) with size, confidence, `deletable`/`blocked` and `default_selected`. Refresh with `refresh` scope `dev` | `q`, `stack`, `min_size`, `sort`, `order`, `hide_active`, `limit`, `refresh` |
+| `create_dev_clean_plan` | `slens dev clean` | Plan to delete dev folders (human approves, then `execute_plan`) | `project_ids` (their default folders) or `artifact_ids` |
 
 Resources: `slens://snapshot`, `slens://snapshot.json`, `slens://guide` (this
 file). Prompts: `free_up_space`, `find_unused_apps`, `explain_disk_usage`.

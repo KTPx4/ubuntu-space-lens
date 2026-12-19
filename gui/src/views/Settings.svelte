@@ -6,6 +6,7 @@
   import guide from '../../../docs/AI_GUIDE.md?raw';
   import { buildApiPrompt, DEFAULT_REST_URL } from '../lib/aiprompt';
   import { exportPrompt } from '../lib/api';
+  import DevSettings from './DevSettings.svelte';
 
   let restUrl = $state(DEFAULT_REST_URL);
   const prompt = $derived(buildApiPrompt(guide, { restUrl, token: '' }));
@@ -197,6 +198,8 @@
     </div>
     <label class="chk"><input type="checkbox" bind:checked={s.check_updates_network} onchange={() => save()} /> {t('settings.network')}</label>
   </section>
+
+  <DevSettings {save} />
 
   <section class="glass card">
     <h2>{t('settings.tokens')}</h2>

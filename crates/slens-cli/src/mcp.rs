@@ -220,7 +220,7 @@ pub fn tool_table() -> Vec<(Value, Scope)> {
                 "refresh",
                 "Refresh cache (incremental)",
                 "Rescan. The only way to update the cache. scope: apps (package databases, ~1 s, default), dirs (user data sizes, seconds), updates (network), all. Rate limited (default 60 s). Prefer reading the cache; refresh only if meta.stale matters for the question. Example: {\"scope\":\"apps\",\"wait\":true}.",
-                json!({ "scope": { "type": "string", "enum": ["apps", "dirs", "updates", "all"], "default": "apps" }, "wait": { "type": "boolean", "default": false } }),
+                json!({ "scope": { "type": "string", "enum": ["apps", "dirs", "updates", "dev", "all"], "default": "apps" }, "wait": { "type": "boolean", "default": false } }),
                 &[],
                 json!({ "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false }),
             ),
@@ -271,6 +271,9 @@ pub fn tool_table() -> Vec<(Value, Scope)> {
             Scope::Execute,
         ),
     ]
+    .into_iter()
+    .chain(crate::mcp_dev::tools())
+    .collect()
 }
 
 pub fn tool_defs() -> Vec<Value> {
@@ -402,6 +405,7 @@ fn call(svc: &Service, caller: &Caller, name: &str, a: &Value) -> Result<(Value,
             let id = s(a, "plan_id").ok_or_else(|| ApiError::bad("plan_id required"))?;
             to_v(svc.plan_execute(&id, b(a, "dry_run").unwrap_or(false), caller, &PkexecRunner::default()))?
         }
+        n if crate::mcp_dev::handles(n) => crate::mcp_dev::call(svc, caller, n, a)?,
         other => return Err(ApiError::new(404, format!("unknown tool '{other}'"))),
     };
     Ok((v, None))

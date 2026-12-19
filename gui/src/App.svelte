@@ -8,6 +8,7 @@
   import Icon from './components/Icon.svelte';
   import Overview from './views/Overview.svelte';
   import Apps from './views/Apps.svelte';
+  import Dev from './views/Dev.svelte';
   import Cleanup from './views/Cleanup.svelte';
   import Settings from './views/Settings.svelte';
   import AppDrawer from './views/AppDrawer.svelte';
@@ -16,6 +17,7 @@
   const nav: { id: Route; icon: string }[] = [
     { id: 'overview', icon: 'overview' },
     { id: 'apps', icon: 'apps' },
+    { id: 'dev', icon: 'dev' },
     { id: 'cleanup', icon: 'cleanup' },
     { id: 'settings', icon: 'settings' },
   ];
@@ -43,7 +45,7 @@
         if (r.startsWith('drawer:')) {
           ui.route = 'apps';
           ui.selectedId = r.slice(7);
-        } else if (['overview', 'apps', 'cleanup', 'settings'].includes(r)) ui.route = r as Route;
+        } else if (['overview', 'apps', 'dev', 'cleanup', 'settings'].includes(r)) ui.route = r as Route;
         await loadSettings();
         themeApply();
         // First paint from cache: summary + snapshot are tiny.
@@ -139,6 +141,8 @@
         <Overview />
       {:else if ui.route === 'apps'}
         <Apps />
+      {:else if ui.route === 'dev'}
+        <Dev />
       {:else if ui.route === 'cleanup'}
         <Cleanup />
       {:else if ui.settings}
