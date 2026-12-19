@@ -181,15 +181,22 @@ fn full_uninstall_plan_items() {
     let p3 = planner::create_uninstall(&ctx, &req(&["apt:bigeditor"], Some(sel.clone())), "test").unwrap();
     let del = p3.steps.iter().find(|s| s.action == StepAction::DeletePaths).unwrap();
     assert_eq!(del.targets.len(), 2);
-    assert_eq!(p3.related_items.iter().map(|i| i.id.clone()).collect::<Vec<_>>(), p.related_items.iter().map(|i| i.id.clone()).collect::<Vec<_>>());
+    assert_eq!(
+        p3.related_items.iter().map(|i| i.id.clone()).collect::<Vec<_>>(),
+        p.related_items.iter().map(|i| i.id.clone()).collect::<Vec<_>>()
+    );
     // Backup mode moves the selection instead of deleting it.
     let mut b = req(&["apt:bigeditor"], Some(sel));
     b.purge_data = Some("backup".into());
     let pb = planner::create_uninstall(&ctx, &b, "test").unwrap();
     assert!(pb.steps.iter().any(|s| s.action == StepAction::BackupPaths) && !pb.steps.iter().any(|s| s.action == StepAction::DeletePaths));
     // Unknown ids and protected apps are refused; a plain uninstall has no items.
-    assert!(matches!(planner::create_uninstall(&ctx, &req(&["apt:cowsay"], Some(vec!["it_nope".into()])), "t"), Err(PlanError::BadRequest(_))));
+    assert!(matches!(
+        planner::create_uninstall(&ctx, &req(&["apt:cowsay"], Some(vec!["it_nope".into()])), "t"),
+        Err(PlanError::BadRequest(_))
+    ));
     assert!(matches!(planner::create_uninstall(&ctx, &req(&["apt:coreutils"], None), "t"), Err(PlanError::Blocked(_))));
-    let plain = planner::create_uninstall(&ctx, &UninstallRequest { app_ids: vec!["apt:cowsay".into()], ..Default::default() }, "t").unwrap();
+    let plain =
+        planner::create_uninstall(&ctx, &UninstallRequest { app_ids: vec!["apt:cowsay".into()], ..Default::default() }, "t").unwrap();
     assert!(plain.related_items.is_empty());
 }

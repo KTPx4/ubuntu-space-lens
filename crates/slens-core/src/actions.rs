@@ -139,11 +139,20 @@ fn show_via_dbus(path: &Path, select: bool) -> bool {
     let method = if select { "ShowItems" } else { "ShowFolders" };
     let mut cmd = Command::new("gdbus");
     session_bus(&mut cmd);
-    cmd.args(["call", "--session", "--timeout", "5", "--dest", "org.freedesktop.FileManager1", "--object-path", "/org/freedesktop/FileManager1"])
-        .arg("--method")
-        .arg(format!("org.freedesktop.FileManager1.{method}"))
-        .arg(format!("['{}']", file_uri(path)))
-        .arg("''");
+    cmd.args([
+        "call",
+        "--session",
+        "--timeout",
+        "5",
+        "--dest",
+        "org.freedesktop.FileManager1",
+        "--object-path",
+        "/org/freedesktop/FileManager1",
+    ])
+    .arg("--method")
+    .arg(format!("org.freedesktop.FileManager1.{method}"))
+    .arg(format!("['{}']", file_uri(path)))
+    .arg("''");
     cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
     cmd.status().map(|s| s.success()).unwrap_or(false)
 }

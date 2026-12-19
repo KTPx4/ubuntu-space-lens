@@ -366,12 +366,16 @@ pub fn create_uninstall(ctx: &PlanCtx, req: &UninstallRequest, created_by: &str)
             // so one `apt-get -s` shows the real final set (anything else apt must remove is `cascade`).
             let deps: Vec<(String, u64)> = auto.iter().map(|p| (p.clone(), ctx.apt_bytes(p))).collect();
             let items = finalize_related(related_candidates(ctx.env, &apps, &deps, &path_ok), req.select.as_deref())?;
-            let chosen: Vec<String> = items.iter().filter(|i| i.kind == RelatedKind::Dependency && i.selected).filter_map(|i| i.package.clone()).collect();
+            let chosen: Vec<String> =
+                items.iter().filter(|i| i.kind == RelatedKind::Dependency && i.selected).filter_map(|i| i.package.clone()).collect();
             names.extend(chosen.iter().cloned());
             removed = simulate_removal(ctx, &names, false)?.0;
             let left: Vec<&String> = auto.iter().filter(|p| !chosen.contains(p) && removed.contains(p)).collect();
             if !left.is_empty() {
-                warnings.push(format!("apt also removes {} because a selected package needs it", left.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", ")));
+                warnings.push(format!(
+                    "apt also removes {} because a selected package needs it",
+                    left.iter().map(|p| p.as_str()).collect::<Vec<_>>().join(", ")
+                ));
             }
             auto = Vec::new();
             related = Some(items);
@@ -505,10 +509,7 @@ pub fn create_uninstall(ctx: &PlanCtx, req: &UninstallRequest, created_by: &str)
     if full {
         items = match related.take() {
             Some(i) => i,
-            None => finalize_related(
-                related_candidates(ctx.env, &apps, &[], &path_ok),
-                req.select.as_deref(),
-            )?,
+            None => finalize_related(related_candidates(ctx.env, &apps, &[], &path_ok), req.select.as_deref())?,
         };
         steps.extend(related_data_step(&items, backup_data));
     }
@@ -639,7 +640,10 @@ fn related_data_step(items: &[RelatedItem], backup: bool) -> Option<PlanStep> {
     ids.sort();
     ids.dedup();
     s.app_ids = ids;
-    s.paths = chosen.iter().filter_map(|i| i.path.as_ref().map(|p| PathItem { path: p.clone(), bytes: i.bytes, confidence: i.confidence })).collect();
+    s.paths = chosen
+        .iter()
+        .filter_map(|i| i.path.as_ref().map(|p| PathItem { path: p.clone(), bytes: i.bytes, confidence: i.confidence }))
+        .collect();
     s.targets = s.paths.iter().map(|p| p.path.clone()).collect();
     Some(s)
 }
@@ -703,8 +707,11 @@ pub fn create_cleanup(ctx: &PlanCtx, req: &CleanupRequest, created_by: &str) -> 
     if let Some(ids) = &req.app_ids
         && !ids.is_empty()
     {
-        let mut p =
-            create_uninstall(ctx, &UninstallRequest { app_ids: ids.clone(), purge_data: None, autoremove: Some(true), ..Default::default() }, created_by)?;
+        let mut p = create_uninstall(
+            ctx,
+            &UninstallRequest { app_ids: ids.clone(), purge_data: None, autoremove: Some(true), ..Default::default() },
+            created_by,
+        )?;
         p.kind = PlanKind::Cleanup;
         p.content_hash = recompute_hash(&p);
         return Ok(p);
@@ -971,7 +978,6 @@ mod tests {
         s.cascade = (0..n_cascade).map(|i| format!("p{i}")).collect();
         finish(PlanKind::Uninstall, "t".into(), vec![s], "test", &Config::default(), vec![])
     }
-
 
     fn dp(path: &str, kind: DataKind, conf: Confidence, bytes: u64) -> DataPath {
         DataPath { path: path.into(), kind, bytes, confidence: conf, reason: String::new(), newest_mtime: None }
