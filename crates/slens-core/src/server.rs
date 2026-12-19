@@ -470,6 +470,8 @@ async fn backups(State(st): State<AppState>) -> Json<Value> {
         StepResult,
         Approval,
         PathItem,
+        crate::model::RelatedItem,
+        crate::model::RelatedKind,
         Status,
         Summary,
         Meta,

@@ -133,6 +133,13 @@ enum Cmd {
         /// Also remove user data: backup (undo-able) or delete (permanent).
         #[arg(long, value_name = "MODE", num_args = 0..=1, default_missing_value = "delete")]
         purge_data: Option<String>,
+        /// Full uninstall: also list dependencies only this app pulled in and its data in
+        /// ~/.config, ~/.local/share, ~/.cache, ~/.var/app, ~/snap. User data is off by default.
+        #[arg(long)]
+        full: bool,
+        /// With --full: exact related item ids that are on (see the plan's related_items).
+        #[arg(long, value_delimiter = ',', requires = "full")]
+        select: Option<Vec<String>>,
         /// Only simulate.
         #[arg(long)]
         dry_run: bool,
@@ -346,6 +353,11 @@ enum PlanKindCmd {
         purge_data: String,
         #[arg(long)]
         no_autoremove: bool,
+        /// Full uninstall (see `slens uninstall --help`).
+        #[arg(long)]
+        full: bool,
+        #[arg(long, value_delimiter = ',', requires = "full")]
+        select: Option<Vec<String>>,
     },
     Update {
         ids: Vec<String>,
@@ -696,9 +708,16 @@ fn run(ctx: &Ctx, cmd: Cmd) -> Result<i32> {
         }
         Cmd::Refresh(a) | Cmd::Scan(a) => refresh(ctx, &svc, &caller, a),
         Cmd::Plan { cmd } => plan_cmd(ctx, &svc, &caller, cmd),
-        Cmd::Uninstall { ids, purge_data, dry_run } => {
-            let req = CreatePlanRequest::Uninstall(UninstallRequest { app_ids: ids, purge_data, autoremove: Some(true) });
-            interactive_plan(ctx, &svc, &caller, &req, dry_run)
+        Cmd::Uninstall { ids, purge_data, full, select, dry_run } => {
+            let mut u = UninstallRequest { app_ids: ids, purge_data, autoremove: Some(true), ..Default::default() };
+            if full {
+                u.full = Some(true);
+                u.select = select;
+                if u.select.is_none() && !dry_run && !ctx.out.json && std::io::stdin().is_terminal() {
+                    u.select = Some(pick_related(ctx, &svc, &caller, &u)?);
+                }
+            }
+            interactive_plan(ctx, &svc, &caller, &CreatePlanRequest::Uninstall(u), dry_run)
         }
         Cmd::Update { ids, all, dry_run } => {
             let req = CreatePlanRequest::Update(UpdateRequest { app_ids: Some(ids), all: Some(all) });
@@ -944,6 +963,7 @@ fn print_plan(ctx: &Ctx, p: &Value) {
             }
         }
     }
+    print_related(ctx, p);
     let irr = p["irreversible"].as_array().cloned().unwrap_or_default();
     if !irr.is_empty() {
         println!("{}", ctx.out.warn("Cannot be undone:"));
@@ -1005,6 +1025,53 @@ fn approve_tty(ctx: &Ctx, svc: &Service, id: &str) -> Result<Value> {
     Ok(serde_json::to_value(api(svc.plan_approve(id, "cli-tty", strong, &approver))?)?)
 }
 
+fn print_related(ctx: &Ctx, p: &Value) {
+    let items = p["related_items"].as_array().cloned().unwrap_or_default();
+    if items.is_empty() {
+        return;
+    }
+    println!("Related items ([x] = in this plan):");
+    for (i, it) in items.iter().enumerate() {
+        let mark = if it["selected"].as_bool().unwrap_or(false) { "x" } else { " " };
+        let lock = if it["selectable"].as_bool().unwrap_or(true) { "" } else { " (fixed)" };
+        let line = format!("  {:>2}. [{mark}] {:<12} {:>9}  {}{lock}", i + 1, s(it, "kind"), bytes(it, "bytes"), s(it, "label"));
+        println!("{}", if it["user_data"].as_bool().unwrap_or(false) { line } else { ctx.out.dim(&line) });
+    }
+}
+
+/// Ask on a terminal which related items to include; returns the ids that are on.
+fn pick_related(ctx: &Ctx, svc: &Service, caller: &Caller, base: &UninstallRequest) -> Result<Vec<String>> {
+    use std::io::Write;
+    let mut req = base.clone();
+    loop {
+        let plan = api(svc.plan_create(&CreatePlanRequest::Uninstall(req.clone()), caller))?;
+        let v = serde_json::to_value(&plan)?;
+        print_related(ctx, &v);
+        let items = plan.related_items.clone();
+        let on: Vec<String> = items.iter().filter(|i| i.selected).map(|i| i.id.clone()).collect();
+        print!("Toggle numbers (e.g. 2,3), Enter to continue: ");
+        std::io::stdout().flush().ok();
+        let mut line = String::new();
+        std::io::stdin().read_line(&mut line)?;
+        let nums: Vec<usize> = line.split(',').filter_map(|x| x.trim().parse().ok()).collect();
+        if nums.is_empty() {
+            return Ok(on);
+        }
+        let mut next = on;
+        for n in nums {
+            if let Some(it) = items.get(n.wrapping_sub(1)).filter(|i| i.selectable) {
+                match next.iter().position(|x| *x == it.id) {
+                    Some(pos) => {
+                        next.remove(pos);
+                    }
+                    None => next.push(it.id.clone()),
+                }
+            }
+        }
+        req.select = Some(next);
+    }
+}
+
 fn interactive_plan(ctx: &Ctx, svc: &Service, caller: &Caller, req: &CreatePlanRequest, dry_run: bool) -> Result<i32> {
     let plan = api(svc.plan_create(req, caller))?;
     let id = plan.id.clone();
@@ -1039,10 +1106,12 @@ fn plan_cmd(ctx: &Ctx, svc: &Service, caller: &Caller, cmd: PlanCmd) -> Result<i
                     strategy: Some(strategy),
                     reclaim_ids: None,
                 }),
-                PlanKindCmd::Uninstall { ids, purge_data, no_autoremove } => CreatePlanRequest::Uninstall(UninstallRequest {
+                PlanKindCmd::Uninstall { ids, purge_data, no_autoremove, full, select } => CreatePlanRequest::Uninstall(UninstallRequest {
                     app_ids: ids,
                     purge_data: Some(purge_data),
                     autoremove: Some(!no_autoremove),
+                    full: Some(full),
+                    select,
                 }),
                 PlanKindCmd::Update { ids, all } => CreatePlanRequest::Update(UpdateRequest { app_ids: Some(ids), all: Some(all) }),
             };
