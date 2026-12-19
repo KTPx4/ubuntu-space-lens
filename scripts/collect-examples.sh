@@ -8,7 +8,7 @@ export SLENS_DATA_DIR="${SLENS_DATA_DIR:-$ROOT/target/bench-host}" SLENS_SOCKET=
 EX="$ROOT/docs/examples"
 mkdir -p "$EX"
 U="$(id -un)"
-mask() { sed -e "s|$HOME|/home/user|g" -e "s|/home/$U|/home/user|g" -e "s|$SLENS_DATA_DIR|/home/user/.local/share/slens|g" -e "s|\b$U\b|user|g"; }
+mask() { sed -e "s|$SLENS_DATA_DIR|/home/user/.local/share/slens|g" -e "s|$HOME|/home/user|g" -e "s|/home/$U|/home/user|g" -e "s|\b$U\b|user|g"; }
 
 # 1. A fresh agent session: overview -> biggest apps -> least recently used -> details.
 cat > "$ROOT/target/dod3-steps.json" <<'J'

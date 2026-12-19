@@ -2,17 +2,18 @@
  "approval": null,
  "cascade_count": 0,
  "content_hash": "4787cb31622fd5f077df0bcd5b67e1aff4f351b30ba24c1ad47d54d3dd14ce88",
- "created_at": "2026-12-19T08:26:33Z",
+ "created_at": "2026-12-19T16:42:49Z",
  "created_by": "mcp:fresh-agent",
  "est_bytes": 11366551552,
- "id": "pl_026882b5e56c",
+ "id": "pl_5e8c530b43aa",
  "irreversible": [
   "Clear pnpm content store (~/.local/share/pnpm/store) (3.7 GiB)",
   "Clear npm download cache (~/.npm/_cacache) (3.6 GiB)",
   "Remove unused Flatpak runtimes (~3.3 GiB)"
  ],
  "kind": "cleanup",
- "next_step": "Show this plan to the user (title, est_bytes, steps, cascade, irreversible). Ask them to approve it in the SpaceLens app (Cleanup \u2192 Plans) or run `slens plan approve pl_026882b5e56c` in a terminal. Then call execute_plan {\"plan_id\":\"pl_026882b5e56c\"} (needs the execute scope).",
+ "next_step": "Show this plan to the user (title, est_bytes, steps, cascade, irreversible). Ask them to approve it in the SpaceLens app (Cleanup \u2192 Plans) or run `slens plan approve pl_5e8c530b43aa` in a terminal. Then call execute_plan {\"plan_id\":\"pl_5e8c530b43aa\"} (needs the execute scope).",
+ "related_items": [],
  "requires_root": true,
  "result": null,
  "risk": "low",
@@ -99,6 +100,6 @@
  ],
  "strong_confirm_required": false,
  "title": "Free 10.0 GiB (safe)",
- "updated_at": "2026-12-19T08:26:33Z",
+ "updated_at": "2026-12-19T16:42:49Z",
  "warnings": []
 }
