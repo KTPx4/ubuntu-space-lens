@@ -3,7 +3,7 @@ import { get, loadAllApps, type Boot } from './api';
 import { translate, type Key, type Locale } from './i18n';
 import { BUILTIN_THEMES, applyTheme, effectiveMode, type Theme } from './themes';
 
-export type Route = 'overview' | 'apps' | 'cleanup' | 'settings';
+export type Route = 'overview' | 'apps' | 'ram' | 'cleanup' | 'settings';
 
 export const ui = $state({
   route: 'overview' as Route,
