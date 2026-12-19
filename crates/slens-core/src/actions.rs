@@ -179,19 +179,18 @@ fn default_directory_handler() -> Option<String> {
 /// Open `dir` with the default file manager, never a disk analyser. Returns how it was opened.
 fn open_with_default_manager(env: &Env, dir: &Path) -> Result<String> {
     let target = dir.to_string_lossy().into_owned();
-    if let Some(id) = default_directory_handler().filter(|id| !is_analyzer(id)) {
-        if let Some(argv) = desktop_file(env, &id)
+    if let Some(id) = default_directory_handler().filter(|id| !is_analyzer(id))
+        && let Some(argv) = desktop_file(env, &id)
             .and_then(|f| std::fs::read_to_string(f).ok())
             .and_then(|t| t.lines().find_map(|l| l.strip_prefix("Exec=").map(str::to_string)))
             .map(|e| exec_argv(&e, &target))
             .filter(|a| !a.is_empty())
-        {
-            let mut cmd = Command::new(&argv[0]);
-            cmd.args(&argv[1..]);
-            session_bus(&mut cmd);
-            if detached(&mut cmd).is_ok() {
-                return Ok(format!("default file manager {id}"));
-            }
+    {
+        let mut cmd = Command::new(&argv[0]);
+        cmd.args(&argv[1..]);
+        session_bus(&mut cmd);
+        if detached(&mut cmd).is_ok() {
+            return Ok(format!("default file manager {id}"));
         }
     }
     for fm in FILE_MANAGERS {
