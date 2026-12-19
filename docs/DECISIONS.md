@@ -122,7 +122,32 @@ it. Each was the simplest safe option that met the requirement.
   known file manager is tried (`nautilus`, `nemo`, `dolphin`, `thunar`, `pcmanfm`,
   `caja`). `xdg-open` is no longer used. The D-Bus session address is taken from
   `DBUS_SESSION_BUS_ADDRESS` or derived as `unix:path=$XDG_RUNTIME_DIR/bus`, so it
-  works from the systemd user daemon.
+  works from the systemd user daemon. *Superseded by D-40.*
+- **D-40 Open folder runs in the caller's session and walks the XDG handlers itself**
+  (supersedes D-33). The GUI dispatches `POST /v1/apps/{id}/open` to its in-process
+  router, never the daemon socket: the daemon has the systemd user environment, which
+  can be stale or another session's (here it said `ubuntu:GNOME` on a COSMIC host, and
+  GIO's GNOME list chose Baobab). CLI and MCP already run it in-process. Order:
+  1. `org.freedesktop.FileManager1` `ShowItems`/`ShowFolders`, only when the name has an
+     owner or is activatable (`NameHasOwner`, `ListActivatableNames`), so desktops
+     without one skip the call timeout.
+  2. Every `inode/directory` handler in XDG MIME Applications order:
+     `$XDG_CURRENT_DESKTOP-mimeapps.list` then `mimeapps.list` in config home, config
+     dirs, data home and data dirs (`[Default Applications]` first, then `[Added
+     Associations]`), then `mimeinfo.cache` of each `applications` dir (or the entries'
+     own `MimeType=` when a dir has no cache), minus `[Removed Associations]`. Skipped:
+     disk analysers (by id or `Exec`), `Hidden=true`, `Terminal=true`, non-`Application`
+     entries, a missing `TryExec` or program.
+  3. Known binaries: `cosmic-files`, `nautilus`, `nemo`, `caja`, `thunar`, `dolphin`,
+     `pcmanfm`, `pcmanfm-qt`, `io.elementary.files`, `peony`, `dde-file-manager`,
+     `spacefm`, `konqueror`.
+  `xdg-open`, `gio open` and `xdg-mime` are never called: they cannot skip analysers and
+  `xdg-utils` is only a Recommends. The child gets its own process group and is reaped by
+  a thread. When `/proc/self/cgroup` ends in a `.service` (the daemon), it starts through
+  `systemd-run --user --scope --collect`, so the unit's `MemoryMax` does not count it and
+  a daemon restart does not kill it; a direct spawn is the fallback if `systemd-run`
+  fails within 300 ms. Tests: unit fixture with a fake `XDG_DATA_DIRS` (analyser first,
+  CosmicFiles second, no `xdg-mime`) and `tests/open-folder-e2e.sh` case 1b.
 
 ## Packaging
 

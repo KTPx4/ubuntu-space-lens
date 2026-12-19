@@ -1,6 +1,6 @@
 //! SpaceLens GUI backend. The webview never opens network ports: it calls the
 //! `api` command, which forwards to the daemon's Unix socket (or, when no
-//! daemon runs, dispatches the same axum router in-process).
+//! daemon runs or the request opens a folder, dispatches the same axum router in-process).
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
@@ -58,6 +58,13 @@ fn parse_body(status: u16, body: &[u8]) -> Result<Value, Value> {
     }
 }
 
+/// Requests that start a desktop program run in this process, not the daemon (D-40): the GUI has
+/// the live session (display, desktop, D-Bus); the daemon has the systemd user env and its cgroup.
+fn in_process(method: &str, path: &str) -> bool {
+    let p = path.split('?').next().unwrap_or_default();
+    method == "POST" && p.starts_with("/v1/apps/") && p.ends_with("/open")
+}
+
 #[tauri::command]
 async fn api(state: State<'_, Backend>, method: String, path: String, body: Option<Value>) -> Result<Value, Value> {
     let method = method.to_ascii_uppercase();
@@ -75,8 +82,9 @@ async fn api(state: State<'_, Backend>, method: String, path: String, body: Opti
     let sock = state.env.socket.clone();
     let key = state.key.clone();
     let (m2, p2, b2) = (method.clone(), path.clone(), bytes.clone());
+    let local = in_process(&method, &path);
     let via_socket = tokio::task::spawn_blocking(move || {
-        if !sock.exists() {
+        if local || !sock.exists() {
             return None;
         }
         slens_core::client::request(
