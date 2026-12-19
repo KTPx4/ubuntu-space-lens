@@ -175,9 +175,9 @@ throttled frames; the numbers are an upper bound for the GUI's own cost.
 
 Measured 2026-12-19 on this host (16 threads, 15.3 GiB RAM, kernel
 7.2.15-76070215-generic, about 250 user processes + 250 kernel threads, other
-agents' builds running). **Debug builds only** (`target/debug/slens`,
-`target/debug/spacelens-gui`): no release build was made for this round, so
-the CPU numbers are upper bounds. Scripts: `scripts/bench-ram.sh` (daemon,
+agents' builds running). Debug builds (`target/debug/slens`,
+`target/debug/spacelens-gui`) unless a row says release; the release GUI was
+measured once after the 0.2.0 merge and was not cheaper in Xvfb. Scripts: `scripts/bench-ram.sh` (daemon,
 called by `scripts/bench.sh`) and `scripts/gui-bench-ram.sh` (GUI in Xvfb,
 software rendering, talking to a host daemon on a scratch socket).
 
@@ -189,7 +189,7 @@ software rendering, talking to a host daemon on a scratch socket).
 | Daemon CPU, GUI poll pattern (totals 1 s + list 2 s) | ≤ 0.5 % | 0.400 % of one core over 40 s | ✅ |
 | Daemon CPU, tab closed | unchanged | 0.025–0.050 % (no RAM code runs without a request) | ✅ |
 | Daemon RSS | < 25 MB, ≤ +2 MB | 18.0 MB before any RAM request, 19.9 MB after warm-up, 20.4 MB after 40 s of polling (+2.3 MB) | ⚠️ +0.3 MB over |
-| GUI CPU, RAM tab open | ≤ 2 % | 2.0–3.5 % (4 runs), one run 6.3 % under host load; Overview tab baseline 0.20 % | ❌ over in debug + Xvfb |
+| GUI CPU, RAM tab open | ≤ 2 % | 2.0–3.5 % (4 runs), one run 6.3 % under host load; Overview tab baseline 0.20 %. Release 0.2.0: 4.9–5.7 % (3 runs); Overview baseline 0.17 % | ❌ over in debug and release (Xvfb) |
 | GUI frames, RAM tab open | none > 33 ms | 2,033 frames in 30 s, p50 16 ms, p95 17 ms, max 30 ms, 0 over 33 ms | ✅ |
 
 ### Daemon (`scripts/bench-ram.sh`, real host `/proc`, warm per-pid cache)
@@ -218,6 +218,8 @@ nothing.
 | A/B on the first version: totals only / list only / both | 3.8 % / 2.8 % / 6.9 % | – |
 | skip a poll whose visible text is unchanged, whole-percent meters | 2.5–3.6 % | 0 (26 ms) |
 | + CPU column in whole percent (final) | 2.0–3.5 % | 0 (30 ms) |
+| release GUI + daemon (0.2.0), app cache from `target/bench-host`, load average 1.7–1.9 | 4.9–5.7 % (3 runs; WebKit 3.8–4.6 %, `spacelens-gui` 1.1 %) | 0–1 (37 ms) |
+| same, empty cache (script default, no data-dir argument) | 8.7–12.9 % (2 runs) | 8–38 (129 ms) |
 
 Every DOM change costs one software-composited frame of the whole window here
 (~35–55 ms of WebKit CPU), so the fix was to make polls that change nothing on
@@ -229,9 +231,9 @@ were not measured.
 
 | Item | Value |
 |---|---|
-| `dist/spacelens_0.1.0_amd64.deb` | 5.8 MB (xz) |
-| Installed size | 19 MB |
-| `slens` | 7.5 MB |
-| `slens-helper` | 0.55 MB |
-| `spacelens-gui` | 10.9 MB |
+| `dist/spacelens_0.2.0_amd64.deb` | 6.4 MB (xz; 0.1.0 was 5.8 MB) |
+| Installed size | 21 MB |
+| `slens` | 8.5 MB |
+| `slens-helper` | 0.56 MB |
+| `spacelens-gui` | 11.8 MB |
 | lintian | 0 errors, 0 warnings (one documented override) |
