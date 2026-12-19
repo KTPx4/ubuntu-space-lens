@@ -115,6 +115,12 @@ fn every_cli_command() {
     assert!(c == 2 && out.contains("unknown app id"), "{c} {out}");
     let (c, out, _) = run(&fx, &["uninstall", "apt:cowsay", "--dry-run"]);
     assert_eq!(c, 0, "{out}");
+    let (c, out, err) = run(&fx, &["uninstall", "apt:cowsay", "--full", "--dry-run", "--json"]);
+    assert_eq!(c, 0, "{out}{err}");
+    let fp: Value = serde_json::from_str(&out).unwrap();
+    assert!(fp["related_items"].as_array().unwrap().iter().any(|i| i["package"] == "libcow1" && i["selected"] == true), "{out}");
+    let (c, out, _) = run(&fx, &["uninstall", "apt:cowsay", "--full", "--select", "it_nope", "--dry-run", "--json"]);
+    assert_eq!(c, 2, "unknown item id is a bad request: {out}");
     let up = json_of(&fx, &["update", "apt:cowsay", "--dry-run"]);
     assert_eq!(up["kind"], "update");
 
@@ -315,6 +321,9 @@ fn mcp_session() {
     let ex = m.tool("execute_plan", json!({ "plan_id": pid }));
     assert_eq!(ex["isError"], true);
     assert!(ex["content"][0]["text"].as_str().unwrap().contains("approved"), "{ex}");
+    let full = m.tool("create_uninstall_plan", json!({ "app_ids": ["apt:cowsay"], "full": true }));
+    assert_eq!(full["isError"], false, "{full}");
+    assert!(full["structuredContent"]["related_items"].as_array().unwrap().iter().any(|i| i["package"] == "libcow1"));
     let blocked = m.tool("create_uninstall_plan", json!({ "app_ids": ["apt:pop-desktop"] }));
     assert_eq!(blocked["isError"], true);
     assert_eq!(blocked["structuredContent"]["code"], 422);
