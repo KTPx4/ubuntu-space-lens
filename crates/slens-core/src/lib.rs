@@ -28,6 +28,8 @@ pub mod planner;
 #[cfg(feature = "full")]
 pub mod query;
 #[cfg(feature = "full")]
+pub mod ram;
+#[cfg(feature = "full")]
 pub mod scan;
 #[cfg(feature = "full")]
 pub mod server;

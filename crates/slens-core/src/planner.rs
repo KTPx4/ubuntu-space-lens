@@ -157,7 +157,7 @@ fn step(action: StepAction, title: String) -> PlanStep {
     }
 }
 
-fn finish(kind: PlanKind, title: String, mut steps: Vec<PlanStep>, created_by: &str, cfg: &Config, mut warnings: Vec<String>) -> Plan {
+pub(crate) fn finish(kind: PlanKind, title: String, mut steps: Vec<PlanStep>, created_by: &str, cfg: &Config, mut warnings: Vec<String>) -> Plan {
     for (i, s) in steps.iter_mut().enumerate() {
         s.id = i + 1;
     }
@@ -960,6 +960,7 @@ pub fn check_executable(p: &Plan) -> Result<(), String> {
         return Err("plan changed after approval; approval is void".into());
     }
     let t = now();
+    crate::ram::stop::check_ttl(p)?;
     if t - a.approved_at > APPROVAL_TTL {
         return Err("approval expired (24 h); approve again".into());
     }

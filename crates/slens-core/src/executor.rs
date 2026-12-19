@@ -169,6 +169,7 @@ fn helper_ops(s: &PlanStep) -> Result<Vec<HelperOp>> {
             vec![HelperOp::FlatpakUninstall { refs, delete_data: s.notes.iter().any(|n| n.contains("--delete-data")) }]
         }
         StepAction::FlatpakUninstallUnused => vec![HelperOp::FlatpakUninstallUnused {}],
+        StepAction::StopSystemUnits => vec![HelperOp::SystemdStop { units: s.targets.clone() }],
         StepAction::FlatpakUpdate => {
             vec![HelperOp::FlatpakUpdate { refs: s.targets.iter().filter_map(|t| t.strip_prefix("system:")).map(str::to_string).collect() }]
         }
@@ -308,6 +309,9 @@ fn run_user_cmd(program: &str, args: &[&str]) -> Result<String> {
 }
 
 fn run_user_step(env: &Env, plan: &Plan, s: &PlanStep, dry_run: bool, backup_dir: &mut Option<String>) -> Result<String> {
+    if let Some(r) = crate::ram::stop::run_user_step(env, s, dry_run) {
+        return r;
+    }
     let paths: Vec<PathBuf> = s.paths.iter().map(|p| PathBuf::from(&p.path)).collect();
     match s.action {
         StepAction::DeletePaths | StepAction::BackupPaths | StepAction::CleanUserCache | StepAction::EmptyTrash => {
@@ -414,6 +418,7 @@ pub fn execute(env: &Env, cfg: &Config, mut plan: Plan, dry_run: bool, runner: &
             }
         }
     }
+    crate::ram::stop::preflight(env, &plan, dry_run)?;
     let started = now();
     let root_mount = env.sys("/");
     let free_before = disk_usage(&root_mount).avail_bytes
