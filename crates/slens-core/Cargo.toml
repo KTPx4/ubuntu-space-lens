@@ -1,0 +1,37 @@
+[package]
+name = "slens-core"
+description = "SpaceLens core: scanners, store, planner, snapshot and API service"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[features]
+default = ["full"]
+# Everything except the minimal helper subset (protected list, dpkg parser, ops, sanitizer).
+full = [
+  "dep:rusqlite", "dep:rayon", "dep:flate2", "dep:sha2", "dep:hex", "dep:toml",
+  "dep:chrono", "dep:tokio", "dep:axum", "dep:tower", "dep:utoipa", "dep:anyhow", "dep:futures-util",
+]
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+libc.workspace = true
+anyhow = { workspace = true, optional = true }
+rusqlite = { workspace = true, optional = true }
+rayon = { workspace = true, optional = true }
+flate2 = { workspace = true, optional = true }
+sha2 = { workspace = true, optional = true }
+hex = { workspace = true, optional = true }
+toml = { workspace = true, optional = true }
+chrono = { workspace = true, optional = true }
+tokio = { workspace = true, optional = true }
+axum = { workspace = true, optional = true }
+tower = { workspace = true, optional = true }
+utoipa = { workspace = true, optional = true }
+futures-util = { version = "0.3", optional = true, default-features = false, features = ["std"] }
+
+[dev-dependencies]
+tempfile.workspace = true

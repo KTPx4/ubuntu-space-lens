@@ -1,0 +1,112 @@
+//! User configuration (`~/.config/slens/config.toml`). Missing keys use defaults.
+
+use crate::env::Env;
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use utoipa::ToSchema;
+
+#[derive(Serialize, Deserialize, Clone, Debug, ToSchema, PartialEq)]
+#[serde(default)]
+pub struct Config {
+    /// Process tracker for "last used" (polls /proc). On by default.
+    pub tracker_enabled: bool,
+    pub tracker_interval_secs: u64,
+    /// Apps larger than this (MB, files + data + cache) get the `large` tag.
+    pub large_threshold_mb: u64,
+    /// Apps not used for this many days get the `unused` tag.
+    pub unused_days: u32,
+    /// Cache older than this is reported as `stale`.
+    pub stale_hours: u64,
+    /// Plans that pull in more extra packages than this need strong confirmation.
+    pub max_cascade: usize,
+    /// Extra protected apt/snap name patterns (`*` wildcard).
+    pub protected: Vec<String>,
+    /// Backups in `~/.local/share/slens/trash` are purged after this many days.
+    pub trash_retention_days: u32,
+    /// Daemon re-measures user data directories this often.
+    pub dirs_refresh_hours: u64,
+    /// Daemon checks for updates this often (0 = never automatically).
+    pub updates_refresh_hours: u64,
+    /// Allow update checks that use the network (flatpak/snap remotes).
+    pub check_updates_network: bool,
+    /// `journalctl --vacuum-size` target.
+    pub journal_keep_mb: u64,
+    /// `~/.cache/<dir>` entries at least this big are listed as reclaimable.
+    pub user_cache_min_mb: u64,
+    /// Minimum seconds between refreshes requested by AI clients.
+    pub refresh_min_interval_secs: u64,
+    /// UI language: `en` or `vi`.
+    pub language: String,
+    /// GUI theme id.
+    pub theme: String,
+    /// `light`, `dark` or `auto`.
+    pub appearance: String,
+    /// Optional accent color override (`#rrggbb`), empty = theme default.
+    pub accent: String,
+    /// Use a pre-blurred copy of the wallpaper as the GUI background.
+    pub wallpaper_background: bool,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            tracker_enabled: true,
+            tracker_interval_secs: 3,
+            large_threshold_mb: 500,
+            unused_days: 90,
+            stale_hours: 6,
+            max_cascade: 15,
+            protected: Vec::new(),
+            trash_retention_days: 30,
+            dirs_refresh_hours: 6,
+            updates_refresh_hours: 12,
+            check_updates_network: true,
+            journal_keep_mb: 200,
+            user_cache_min_mb: 100,
+            refresh_min_interval_secs: 60,
+            language: "en".into(),
+            theme: "aurora".into(),
+            appearance: "auto".into(),
+            accent: String::new(),
+            wallpaper_background: true,
+        }
+    }
+}
+
+impl Config {
+    pub fn load(env: &Env) -> Config {
+        std::fs::read_to_string(env.config_file()).ok().and_then(|s| toml::from_str(&s).ok()).unwrap_or_default()
+    }
+
+    pub fn save(&self, env: &Env) -> Result<()> {
+        env.ensure_dirs()?;
+        let s = toml::to_string_pretty(self).context("serialize config")?;
+        crate::util::write_atomic(&env.config_file(), s.as_bytes(), 0o600)
+    }
+
+    /// Validate values coming from the GUI/API before saving.
+    pub fn validate(&self) -> Result<(), String> {
+        if !(1..=60).contains(&self.tracker_interval_secs) {
+            return Err("tracker_interval_secs must be 1..60".into());
+        }
+        if self.unused_days == 0 || self.unused_days > 3650 {
+            return Err("unused_days must be 1..3650".into());
+        }
+        if !["en", "vi"].contains(&self.language.as_str()) {
+            return Err("language must be en or vi".into());
+        }
+        if !["light", "dark", "auto"].contains(&self.appearance.as_str()) {
+            return Err("appearance must be light, dark or auto".into());
+        }
+        if !self.accent.is_empty() && !crate::theme::is_hex_color(&self.accent) {
+            return Err("accent must be #rrggbb".into());
+        }
+        if self.theme.len() > 64 || !self.theme.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
+            return Err("theme id must be [A-Za-z0-9_-]{1,64}".into());
+        }
+        if self.protected.len() > 500 || self.protected.iter().any(|p| p.len() > 128 || p.is_empty()) {
+            return Err("protected patterns: at most 500, each 1..128 chars".into());
+        }
+        Ok(())
+    }
+}
