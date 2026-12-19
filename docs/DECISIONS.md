@@ -191,6 +191,24 @@ it. Each was the simplest safe option that met the requirement.
   one primary and one optional secondary key, each asc/desc. Unknown dates sort
   last in both directions; the final tiebreak is the name. Done in the GUI
   (`src/lib/appsort.ts`) because all apps are already loaded for filtering.
+  *The two-dropdown sort UI is superseded by D-41.*
+- **D-41 Apps sort = clickable headers that stack** (supersedes the sort UI of D-35;
+  keys, unknown-date order and the name tiebreak stay). Clicking a header that is
+  not sorted on appends it as the next level with its default direction (sizes and
+  dates descending, name and source ascending); clicking a sorted header flips its
+  direction in place. With no levels chosen the order is Total ↓ (shown as a chip
+  marked "default"), and the first click replaces that default, so the first column
+  clicked is the primary key; clicking Total first flips it. A chip row
+  ("1 Name ↑ · 2 Files ↓ ×") removes one level, "Clear sort" removes all. A new
+  Total column makes `total` a header; `source` has no column and is offered with
+  the other unsorted keys in an "Add sort level" menu. Only the primary header has
+  `aria-sort` ascending/descending, the others `none` (ARIA allows one sorted
+  header); rows stay a virtual list, so only the header row has table roles. The
+  levels are saved in the settings as `apps_sort = ["name:asc", "size:desc"]`
+  (at most 8, each `key:asc|desc`, validated in `Config::validate`; empty =
+  default) via `PUT /v1/settings`, 600 ms after the last click, so each saved
+  change is one `settings` audit entry. Unknown keys in the file are dropped by the
+  GUI.
 - **D-36 API prompt is generated, not written.** `src/lib/aiprompt.ts` cuts the
   connect table, rules, workflow block, tool table and error table out of
   `docs/AI_GUIDE.md` (imported with `?raw` at build time) and adds the REST URL and

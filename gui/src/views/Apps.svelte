@@ -1,9 +1,21 @@
 <script lang="ts">
-  import { ui, t } from '../lib/state.svelte';
+  import { ui, t, toast, errText } from '../lib/state.svelte';
   import { bytes, ago, date } from '../lib/format';
-  import { benchReport } from '../lib/api';
+  import { api, benchReport } from '../lib/api';
   import VirtualList from '../components/VirtualList.svelte';
-  import { APP_TYPES, SORT_KEYS, appType, defaultDir, sortApps, type SortKey, type Dir } from '../lib/appsort';
+  import {
+    APP_TYPES,
+    SORT_KEYS,
+    appType,
+    clickSort,
+    effectiveSort,
+    formatSorts,
+    parseSorts,
+    removeSort,
+    sortApps,
+    type SortKey,
+    type SortSpec,
+  } from '../lib/appsort';
 
   let q = $state('');
   let source = $state('');
@@ -12,11 +24,25 @@
   let unusedDays = $state(0);
   let appsOnly = $state(false);
   let type = $state('');
-  let sort1 = $state<SortKey>('total');
-  let dir1 = $state<Dir>('desc');
-  let sort2 = $state<SortKey | ''>('');
-  let dir2 = $state<Dir>('asc');
   let listEl = $state<HTMLDivElement>();
+
+  // Sort levels live in the settings (`apps_sort`) so they survive a restart; a local copy is
+  // used only until the settings have loaded.
+  let localSorts = $state<SortSpec[]>([]);
+  const sorts = $derived(ui.settings ? parseSorts(ui.settings.apps_sort) : localSorts);
+  const eff = $derived(effectiveSort(sorts));
+  let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  function setSorts(next: SortSpec[]) {
+    if (!ui.settings) {
+      localSorts = next;
+      return;
+    }
+    ui.settings.apps_sort = formatSorts(next);
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => api('PUT', '/v1/settings', $state.snapshot(ui.settings)).catch((e) => toast(errText(e), 'err')), 600);
+  }
+  const sortName = (k: SortKey) => t(`sort.${k}` as any);
+  const arrow = (s: SortSpec) => (s.dir === 'asc' ? '↑' : '↓');
 
   const tags = $derived([...new Set(ui.apps.flatMap((a: any) => a.tags ?? []))].sort());
 
@@ -47,7 +73,7 @@
       }
       return true;
     });
-    return sortApps(v, [{ key: sort1, dir: dir1 }, ...(sort2 ? [{ key: sort2, dir: dir2 }] : [])]);
+    return sortApps(v, eff);
   });
 
   const sizes = [0, 100 * 2 ** 20, 500 * 2 ** 20, 2 ** 30];
@@ -109,25 +135,56 @@
       <option value="">{t('apps.any_type')}</option>
       {#each APP_TYPES as ty}<option value={ty}>{t(`type.${ty}` as any)}</option>{/each}
     </select>
-    <span class="sortbox" data-testid="apps-sort">
-      <select bind:value={sort1} aria-label={t('apps.sort')} onchange={() => (dir1 = defaultDir(sort1))}>
-        {#each SORT_KEYS as s}<option value={s}>{t(`sort.${s}` as any)}</option>{/each}
-      </select>
-      <button class="btn small" onclick={() => (dir1 = dir1 === 'asc' ? 'desc' : 'asc')} aria-label={t('apps.dir')} title={t('apps.dir')}>{dir1 === 'asc' ? '↑' : '↓'}</button>
-      <select bind:value={sort2} aria-label={t('apps.then')} onchange={() => sort2 && (dir2 = defaultDir(sort2))}>
-        <option value="">{t('apps.then')}…</option>
-        {#each SORT_KEYS.filter((k) => k !== sort1) as s}<option value={s}>{t('apps.then')} {t(`sort.${s}` as any)}</option>{/each}
-      </select>
-      {#if sort2}<button class="btn small" onclick={() => (dir2 = dir2 === 'asc' ? 'desc' : 'asc')} aria-label={t('apps.dir')} title={t('apps.dir')}>{dir2 === 'asc' ? '↑' : '↓'}</button>{/if}
-    </span>
     <label class="chk"><input type="checkbox" bind:checked={appsOnly} /> {t('apps.apps_only')}</label>
     <span class="faint small">{t('apps.count', { n: filtered.length, total: source5k.length })}</span>
   </div>
 
-  <div class="glass flat table">
-    <div class="thead cols">
-      <span>{t('apps.col.name')}</span><span>{t('apps.col.tags')}</span><span class="num">{t('apps.col.size')}</span>
-      <span class="num">{t('apps.col.data')}</span><span>{t('apps.col.installed')}</span><span>{t('apps.col.last_used')}</span><span>{t('apps.col.update')}</span>
+  <div class="sortchips" data-testid="apps-sort" role="group" aria-label={t('apps.sort')}>
+    <span class="faint small">{t('apps.sort')}:</span>
+    {#each eff as s, i (s.key)}
+      {#if i}<span class="faint">·</span>{/if}
+      <span class="chip sortchip" data-testid="sort-chip-{s.key}">
+        {i + 1} {sortName(s.key)} {arrow(s)}
+        {#if sorts.length}
+          <button class="x" onclick={() => setSorts(removeSort(sorts, i))} aria-label={t('apps.sort_remove', { name: sortName(s.key) })} title={t('apps.sort_remove', { name: sortName(s.key) })}>×</button>
+        {/if}
+      </span>
+    {/each}
+    {#if !sorts.length}<span class="faint small">({t('apps.sort_default')})</span>{/if}
+    <select
+      class="small"
+      aria-label={t('apps.sort_add')}
+      value=""
+      onchange={(e) => {
+        const k = e.currentTarget.value as SortKey;
+        e.currentTarget.value = '';
+        if (k) setSorts(clickSort(sorts, k));
+      }}
+    >
+      <option value="">{t('apps.sort_add')}</option>
+      {#each SORT_KEYS.filter((k) => !eff.some((s) => s.key === k)) as k}<option value={k}>{sortName(k)}</option>{/each}
+    </select>
+    {#if sorts.length}<button class="btn small" onclick={() => setSorts([])} data-testid="sort-clear">{t('apps.sort_clear')}</button>{/if}
+  </div>
+
+  {#snippet th(key: SortKey | null, label: string, num = false)}
+    {#if key}
+      {@const rank = eff.findIndex((s) => s.key === key)}
+      <span role="columnheader" class:num aria-sort={rank === 0 ? (eff[0].dir === 'asc' ? 'ascending' : 'descending') : 'none'}>
+        <button class="th-btn {rank >= 0 ? 'on' : ''}" onclick={() => setSorts(clickSort(sorts, key))} title={t('apps.sort_hint')} data-testid="th-{key}">
+          {label}{#if rank >= 0}<span class="arrow" aria-hidden="true">{arrow(eff[rank])}{eff.length > 1 ? rank + 1 : ''}</span>{/if}
+        </button>
+      </span>
+    {:else}
+      <span role="columnheader">{label}</span>
+    {/if}
+  {/snippet}
+
+  <div class="glass flat table" role="table" aria-label={t('apps.title')}>
+    <div class="thead cols" role="row">
+      {@render th('name', t('apps.col.name'))}{@render th(null, t('apps.col.tags'))}{@render th('total', t('apps.col.total'), true)}
+      {@render th('size', t('apps.col.size'), true)}{@render th('data', t('apps.col.data'), true)}{@render th('installed', t('apps.col.installed'))}
+      {@render th('last_used', t('apps.col.last_used'))}{@render th(null, t('apps.col.update'))}
     </div>
     <div class="tbody">
       {#if ui.apps.length === 0}
@@ -138,7 +195,8 @@
             <button class="row-btn cols {ui.selectedId === a.id ? 'sel' : ''}" onclick={() => (ui.selectedId = a.id.split('#')[0])}>
               <span class="name ellipsis"><b>{a.display_name}</b><span class="faint mono"> {a.id}</span></span>
               <span class="tags">{#each visibleTags(a) as tg}<span class="chip {tg === 'unused' ? 'warn' : tg === 'orphan' ? 'bad' : tg === 'large' ? 'accent' : ''}">{tg}</span>{/each}</span>
-              <span class="num">{bytes(a.size_on_disk)}</span>
+              <span class="num">{bytes(a.total_bytes)}</span>
+              <span class="num muted">{bytes(a.size_on_disk)}</span>
               <span class="num muted">{bytes((a.user_data_size ?? 0) + (a.cache_size ?? 0))}</span>
               <span class="muted small" title={a.installed_at_source ?? ''}>{date(a.installed_at, ui.locale)}</span>
               <span class="small {a.last_used_at ? '' : 'faint'}" title={a.last_used_source ?? ''}>{a.last_used_at ? `${ago(a.last_used_at)} · ${a.last_used_source}` : t('common.unknown')}</span>
@@ -165,10 +223,46 @@
     padding: 10px 12px;
     flex-wrap: wrap;
   }
-  .sortbox {
+  .sortchips {
     display: flex;
+    gap: 6px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin: -6px 4px 0;
+  }
+  .sortchip {
+    display: inline-flex;
     gap: 4px;
     align-items: center;
+  }
+  .sortchip .x {
+    border: 0;
+    background: none;
+    color: inherit;
+    cursor: pointer;
+    padding: 0 2px;
+    font-size: 14px;
+    line-height: 1;
+  }
+  .th-btn {
+    all: unset;
+    cursor: pointer;
+    display: inline-flex;
+    gap: 3px;
+    align-items: baseline;
+    border-radius: 4px;
+  }
+  .th-btn:hover,
+  .th-btn.on {
+    color: var(--text);
+  }
+  .th-btn:focus-visible {
+    outline: 2px solid var(--accent);
+    outline-offset: 2px;
+  }
+  .arrow {
+    font-size: 11px;
+    letter-spacing: 0;
   }
   .chk {
     display: flex;
@@ -185,7 +279,7 @@
   }
   .cols {
     display: grid;
-    grid-template-columns: minmax(220px, 2.2fr) minmax(140px, 1.3fr) 90px 90px 110px 140px 100px;
+    grid-template-columns: minmax(220px, 2.2fr) minmax(120px, 1.2fr) 84px 84px 84px 110px 140px 100px;
     gap: 10px;
     align-items: center;
   }
