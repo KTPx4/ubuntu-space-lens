@@ -5,7 +5,7 @@ in; you can import your own as JSON.
 
 | Theme | Modes | Screenshot |
 |---|---|---|
-| Aurora (default) | light + dark | `docs/screenshots/overview-aurora-dark.png` |
+| Aurora (default) | light + dark | `docs/screenshots/overview-wallpaper.png`, `docs/screenshots/overview-theme.png` |
 | Graphite | light + dark | `docs/screenshots/overview-graphite-dark.png` |
 | Sunset | light + dark | `docs/screenshots/overview-sunset-light.png` |
 | Mint | light + dark | `docs/screenshots/overview-mint-light.png` |
@@ -13,7 +13,9 @@ in; you can import your own as JSON.
 | Midnight | dark only | `docs/screenshots/overview-midnight.png` |
 
 Settings → Appearance: theme, mode (auto follows the system), accent colour
-override, and "use blurred wallpaper as background".
+override, and the background mode: **Wallpaper** (default, the blurred desktop
+wallpaper) or **Theme** (the theme's own colours). The switch applies at once.
+The screenshots above, except the Aurora wallpaper one, use Theme mode.
 
 ## Liquid Glass on X11
 

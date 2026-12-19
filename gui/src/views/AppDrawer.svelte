@@ -120,7 +120,7 @@
 
       <div class="actions">
         {#if app.update_available}<button class="btn primary" disabled={busy} onclick={() => makePlan('update')}><Icon name="update" />{t('drawer.update', { v: app.new_version })}</button>{/if}
-        <button class="btn danger" disabled={busy || app.protected} onclick={() => makePlan('uninstall')}><Icon name="trash" />{t('drawer.uninstall')}</button>
+        <button class="btn danger" disabled={busy || app.protected} onclick={() => makePlan('uninstall')} data-testid="uninstall"><Icon name="trash" />{t('drawer.uninstall')}</button>
         <button class="btn" disabled={busy} onclick={() => action('open', {}, undefined)}><Icon name="folder" />{t('drawer.open')}</button>
         <button class="btn" disabled={busy} onclick={() => action('shortcut', { action: 'add', target: 'dock' })}><Icon name="dock" />{t('drawer.add_dock')}</button>
         <button class="btn" disabled={busy} onclick={() => action('shortcut', { action: 'remove', target: 'dock' })}>{t('drawer.rm_dock')}</button>
