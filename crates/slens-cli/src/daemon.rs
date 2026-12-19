@@ -246,7 +246,7 @@ fn start_periodic(env: Env, mgr: Arc<ScanManager>) {
                 if let Ok(Some(s)) = Store::open_ro(&env) {
                     let now = slens_core::util::now();
                     let age_of = |k: &str| s.meta_i64(k).map(|t| now - t).unwrap_or(i64::MAX);
-                    let (dirs_age, updates_age) = (age_of("dirs_at"), age_of("updates_at"));
+                    let (dirs_age, updates_age, dev_age) = (age_of("dirs_at"), age_of("updates_at"), age_of("dev_at"));
                     let fp_changed = s.meta_get("fp").is_some_and(|fp| fp != slens_core::scan::fingerprint(&env));
                     drop(s);
                     let age = |k: &str| if k == "dirs_at" { dirs_age } else { updates_age };
@@ -256,6 +256,8 @@ fn start_periodic(env: Env, mgr: Arc<ScanManager>) {
                         let _ = mgr.request(Scope::Dirs, false, false);
                     } else if cfg.updates_refresh_hours > 0 && age("updates_at") > cfg.updates_refresh_hours as i64 * 3600 {
                         let _ = mgr.request(Scope::Updates, false, false);
+                    } else if cfg.dev_refresh_hours > 0 && dev_age > cfg.dev_refresh_hours as i64 * 3600 {
+                        let _ = mgr.request(Scope::Dev, false, false);
                     }
                 }
                 if last_purge.elapsed() > Duration::from_secs(86_400) {
