@@ -18,6 +18,9 @@
   const editable = $derived(plan?.status === 'pending' && !busy);
   const selectedBytes = $derived(items.filter((i) => i.selected).reduce((n, i) => n + (i.bytes ?? 0), 0));
   const wanted = (flip?: string) => items.filter((i) => (i.id === flip ? !i.selected : i.selected)).map((i) => i.id);
+  // The server note is English text; map its three cases to the GUI dictionaries (en/vi).
+  const noteKey = (it: any) =>
+    it.kind === 'snap_data' ? 'uninstall.note.snap' : it.confidence === 'low' ? 'uninstall.note.low' : 'uninstall.note.protected';
   const toggle = (it: any) => makePlan('uninstall', wanted(it.id));
   const rebuild = () => makePlan('uninstall', wanted());
 
@@ -171,7 +174,7 @@
                     {#if it.user_data}<span class="chip warn">{t('uninstall.user_data')}</span>{/if}
                     {#if it.confidence !== 'high'}<span class="chip">{it.confidence}</span>{/if}
                   </span>
-                  {#if it.note}<span class="faint small why">{it.note}</span>{/if}
+                  {#if it.note}<span class="faint small why">{t(noteKey(it) as any)}</span>{/if}
                 </label>
               {/each}
               <div class="rowsum">

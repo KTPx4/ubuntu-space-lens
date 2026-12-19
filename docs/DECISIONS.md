@@ -183,6 +183,11 @@ it. Each was the simplest safe option that met the requirement.
   with `full: true`; each checkbox sends the whole `select` list again and the
   drawer shows the new plan. User data is off by default because the server
   defaults it off. One Approve and one Run, as for any plan.
+- **D-39 Related-item text is English in the CLI, MCP and API.** The CLI has no
+  i18n mechanism, so `slens uninstall --full` prints kinds, notes and labels in
+  English. The GUI does not show the server `note`: it maps the three cases
+  (snap data, low confidence, protected) and the kinds to `en`/`vi` keys
+  (`uninstall.note.*`, `uninstall.kind.*`).
 
 ## Extra commands beyond the spec
 
